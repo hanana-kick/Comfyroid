@@ -31,11 +31,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class WorkflowsUiState(
     val isLoading: Boolean = false,
@@ -57,12 +59,10 @@ data class GenerationProgress(
 
 data class ServerUiState(
     val isLoading: Boolean = true,
-    val isRefreshing: Boolean = false,
     val loadingResults: Boolean = false,
     val error: String? = null,
     val queue: QueueSnapshot? = null,
     val history: List<HistoryEntry> = emptyList(),
-    val lastUpdated: Long? = null,
     val progress: GenerationProgress? = null,
     val socketConnected: Boolean = false,
     val workflows: WorkflowsUiState = WorkflowsUiState(),
@@ -82,38 +82,37 @@ class ServerViewModel(
     private var viewingResults = false
     private val clientId = UUID.randomUUID().toString()
 
-    /**
-     * Observes the server until the calling coroutine is cancelled, so callers can
-     * tie it to the lifecycle (e.g. repeatOnLifecycle(RESUMED)). Prefers the
-     * ComfyUI websocket for live progress and falls back to polling if the
-     * socket is unavailable.
-     */
-    suspend fun observe() {
-        load()
-        try {
-            coroutineScope {
-                launch {
-                    try {
-                        api.events(server, clientId).collect(::handleEvent)
-                    } finally {
-                        _uiState.update { it.copy(socketConnected = false) }
-                    }
-                }
-                // The socket only reports progress and remaining count, so keep
-                // refreshing the queue and history at a slower cadence.
-                while (currentCoroutineContext().isActive) {
-                    delay(FALLBACK_POLL_MS)
-                    load()
-                }
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            _uiState.update { it.copy(socketConnected = false) }
-            while (currentCoroutineContext().isActive) {
-                load()
+    /** Both loops stop when the server screen leaves the foreground. */
+    suspend fun observe() = coroutineScope {
+        launch { observeSocket() }
+        while (isActive) {
+            load()
+            if (_uiState.value.socketConnected) {
+                // Refresh immediately on a disconnect, even during a long polling interval.
+                withTimeoutOrNull(FALLBACK_POLL_MS) { uiState.first { !it.socketConnected } }
+            } else {
                 delay(POLL_INTERVAL_MS)
             }
+        }
+    }
+
+    private suspend fun observeSocket() {
+        var retryDelay = INITIAL_RETRY_MS
+        while (currentCoroutineContext().isActive) {
+            try {
+                api.events(server, clientId).collect(::handleEvent)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // A failed handshake and a normal server close both need a new socket.
+            } finally {
+                if (_uiState.value.socketConnected) {
+                    retryDelay = INITIAL_RETRY_MS
+                    _uiState.update { it.copy(socketConnected = false, progress = null) }
+                }
+            }
+            delay(retryDelay)
+            retryDelay = (retryDelay * 2).coerceAtMost(POLL_INTERVAL_MS)
         }
     }
 
@@ -316,7 +315,6 @@ class ServerViewModel(
     }
 
     private suspend fun load() = loadMutex.withLock {
-        _uiState.update { it.copy(isRefreshing = true) }
         try {
             val queue = api.queue(server)
             // Image results can be interspersed with many text-only jobs.
@@ -324,11 +322,9 @@ class ServerViewModel(
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    isRefreshing = false,
                     error = null,
                     queue = queue,
                     history = history,
-                    lastUpdated = System.currentTimeMillis(),
                 )
             }
         } catch (error: CancellationException) {
@@ -337,7 +333,6 @@ class ServerViewModel(
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    isRefreshing = false,
                     error = error.message ?: error::class.simpleName,
                 )
             }
@@ -345,6 +340,7 @@ class ServerViewModel(
     }
 
     companion object {
+        private const val INITIAL_RETRY_MS = 1_000L
         private const val POLL_INTERVAL_MS = 4_000L
         private const val FALLBACK_POLL_MS = 15_000L
 

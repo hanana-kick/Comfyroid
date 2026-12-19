@@ -66,6 +66,11 @@ class ComfyApi(
                 close(t)
             }
 
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                // Complete a server-initiated close so onClosed can end this collection.
+                webSocket.close(1000, null)
+            }
+
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 close()
             }

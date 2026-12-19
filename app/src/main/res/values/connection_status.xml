@@ -1,5 +1,3 @@
 <resources>
-    <string name="connection_start">Connecting</string>
-    <string name="connection_offline">Disconnected</string>
-    <string name="connection_online">Connected</string>
+    <string name="connection_start">Connecting to live updates</string>
 </resources>

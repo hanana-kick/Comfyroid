@@ -213,7 +213,7 @@ fun ServerScreen(
     ) {
         if (showNodes) {
             ServerPage(
-                connection = state,
+                connected = state.socketConnected,
                 // Move the whole server page without shifting the toolbar's reveal origin.
                 modifier = Modifier.graphicsLayer {
                     val scale = 1f - 0.035f * expansion
@@ -243,7 +243,7 @@ fun ServerScreen(
                 expansion = { expansion },
             ) {
                 ServerPage(
-                    connection = state,
+                    connected = state.socketConnected,
                     onBack = ::navigateBack,
                     title = {
                         Text(
@@ -470,7 +470,7 @@ private fun RunFeedback(session: WorkflowRun) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ServerPage(
-    connection: ServerUiState,
+    connected: Boolean,
     onBack: () -> Unit,
     title: @Composable () -> Unit,
     error: String?,
@@ -502,7 +502,7 @@ private fun ServerPage(
                     if (onLive != null) {
                         TextButton(onClick = onLive) { Text(stringResource(R.string.live)) }
                     }
-                    ConnectionStatus(connection)
+                    ConnectionStatus(connected)
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
