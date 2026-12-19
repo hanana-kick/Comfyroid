@@ -2,14 +2,20 @@ package com.comfyroid.ui.server
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -26,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -85,6 +92,7 @@ import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -101,6 +109,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -125,6 +134,9 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.delay
+
+private val RunButtonSize = 56.dp
+private val ToolbarGap = 12.dp
 
 private enum class ServerSection {
     Nodes,
@@ -191,6 +203,18 @@ fun ServerScreen(
 
     val selectedWorkflowPath = state.workflows.selectedPath
     val session = state.workflows.session
+    // Finish closing the list at its original toolbar position before making room for Play.
+    val playable = session?.graph?.nodes?.isNotEmpty() == true
+    val runVisible = remember { MutableTransitionState(playable) }
+    if (transition.currentState == ServerSection.Nodes && !state.workflows.isLoadingDetail) {
+        runVisible.targetState = playable
+    }
+    val controls = rememberTransition(runVisible, label = "Workflow controls")
+    val toolbarOffset by controls.animateDp(
+        transitionSpec = { if (targetState) tween(300) else tween(240, delayMillis = 40) },
+        label = "Center toolbar",
+    ) { visible -> if (visible) 0.dp else (RunButtonSize + ToolbarGap) / 2 }
+
     val focus = LocalFocusManager.current
     fun navigateBack() {
         when {
@@ -285,11 +309,12 @@ fun ServerScreen(
                 if (session != null && section == ServerSection.Nodes) RunFeedback(session)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(ToolbarGap),
                 ) {
                     HorizontalFloatingToolbar(
                         expanded = true,
                         modifier = Modifier
+                            .offset { IntOffset(toolbarOffset.roundToPx(), 0) }
                             .onPlaced { toolbar ->
                                 screenCoordinates?.let { screen ->
                                     toolbarBounds = screen.localBoundingBoxOf(toolbar, clipBounds = false)
@@ -334,9 +359,24 @@ fun ServerScreen(
                             }
                         }
                     }
-                    RunButton(session, expansion = { expansion }) {
-                        focus.clearFocus()
-                        viewModel.runWorkflow()
+                    // A fixed center lets Play grow in place while the toolbar slides away.
+                    Box(Modifier.size(RunButtonSize), contentAlignment = Alignment.Center) {
+                        controls.AnimatedVisibility(
+                            visible = { it },
+                            enter = scaleIn(
+                                animationSpec = tween(240, delayMillis = 60),
+                                transformOrigin = TransformOrigin.Center,
+                            ) + fadeIn(tween(110, delayMillis = 60)),
+                            exit = scaleOut(
+                                animationSpec = tween(190),
+                                transformOrigin = TransformOrigin.Center,
+                            ) + fadeOut(tween(110, delayMillis = 70)),
+                        ) {
+                            RunButton(session, expansion = { expansion }) {
+                                focus.clearFocus()
+                                viewModel.runWorkflow()
+                            }
+                        }
                     }
                 }
             }
@@ -401,16 +441,15 @@ private fun ServerTitle(server: Server, state: ServerUiState) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RunButton(session: WorkflowRun?, expansion: () -> Float, onClick: () -> Unit) {
-    val available = session?.graph?.nodes?.isNotEmpty() == true
     val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        enabled = available && session?.submitting != true,
+        enabled = session != null && !session.submitting,
         shape = MaterialTheme.shapes.large,
-        color = if (available) scheme.primary else scheme.surfaceContainerHigh,
-        contentColor = if (available) scheme.onPrimary else scheme.onSurface.copy(alpha = 0.38f),
-        shadowElevation = if (available) 4.dp else 1.dp,
-        modifier = Modifier.size(56.dp).graphicsLayer {
+        color = scheme.primary,
+        contentColor = scheme.onPrimary,
+        shadowElevation = 4.dp,
+        modifier = Modifier.size(RunButtonSize).graphicsLayer {
             val scale = (1f - expansion() * 5f).coerceAtLeast(0f)
             scaleX = scale
             scaleY = scale
