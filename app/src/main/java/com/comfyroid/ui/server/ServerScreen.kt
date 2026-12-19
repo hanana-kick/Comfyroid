@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -86,6 +87,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.geometry.toRect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
@@ -94,13 +96,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -142,15 +142,13 @@ fun ServerScreen(
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var inputsGraph by remember { mutableStateOf<WorkflowGraph?>(null) }
 
-    val motionScheme = MaterialTheme.motionScheme
-    val effectsSpec = motionScheme.defaultEffectsSpec<Float>()
     val transition = updateTransition(section, label = "Server section")
     val expansion by transition.animateFloat(
         transitionSpec = {
             if (targetState == ServerSection.Nodes) {
                 tween(240, delayMillis = 45, easing = FastOutSlowInEasing)
             } else {
-                tween(280, easing = FastOutSlowInEasing)
+                tween(260, easing = FastOutSlowInEasing)
             }
         },
         label = "Toolbar expansion",
@@ -160,7 +158,8 @@ fun ServerScreen(
             if (targetState == ServerSection.Nodes) {
                 tween(130)
             } else {
-                tween(215, delayMillis = 120, easing = FastOutSlowInEasing)
+                // Give the expanding edge time to reach the title before it becomes legible.
+                tween(200, delayMillis = 135, easing = FastOutSlowInEasing)
             }
         },
         label = "Section content",
@@ -169,7 +168,7 @@ fun ServerScreen(
     // Keep the outgoing list (including its scroll position) until the toolbar has closed.
     val destination = if (section == ServerSection.Nodes) transition.currentState else section
     val showNodes = section == ServerSection.Nodes || transition.currentState == ServerSection.Nodes
-    var bodyCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var screenCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var toolbarBounds by remember { mutableStateOf(Rect.Zero) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -195,11 +194,16 @@ fun ServerScreen(
         navigateBack()
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets(0),
-        topBar = {
-            TopAppBar(
+    val queueCount = state.queue?.let { it.running.size + it.pending.size } ?: 0
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .onPlaced { screenCoordinates = it },
+    ) {
+        if (showNodes) {
+            ServerPage(
+                onBack = ::navigateBack,
                 title = {
                     Column {
                         Text(
@@ -216,161 +220,127 @@ fun ServerScreen(
                         )
                     }
                 },
-                navigationIcon = {
-                    IconButton(onClick = ::navigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back),
-                        )
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .padding(innerPadding)
-                .fillMaxSize(),
-        ) {
-            AnimatedContent(
-                targetState = state.error,
-                transitionSpec = {
-                    (fadeIn(effectsSpec) + expandVertically(motionScheme.defaultSpatialSpec<IntSize>())) togetherWith
-                        (fadeOut(effectsSpec) + shrinkVertically(motionScheme.defaultSpatialSpec<IntSize>()))
-                },
-                label = "error",
-            ) { error ->
-                if (error != null) {
-                    ErrorCard(message = error, onRetry = viewModel::refresh)
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .onPlaced { bodyCoordinates = it },
+                error = state.error,
+                onRetry = viewModel::refresh,
             ) {
-                if (showNodes) {
-                    nodeState.SaveableStateProvider(ServerSection.Nodes) {
-                        NodesContent(
-                            state = state,
-                            onShowInputs = { inputsGraph = it },
-                            onClearWorkflow = viewModel::dismissWorkflow,
-                            onRetryWorkflow = { selectedWorkflowPath?.let(viewModel::openWorkflow) },
-                        )
-                    }
-                }
-
-                if (destination != ServerSection.Nodes) {
-                    SectionReveal(
-                        toolbarBounds = { toolbarBounds },
-                        expansion = { expansion },
-                        appearance = { appearance },
-                        loading = when (destination) {
-                            ServerSection.Workflows -> !state.workflows.loaded
-                            ServerSection.Results -> state.isLoading
-                            ServerSection.Nodes -> false
-                        },
-                    ) {
-                        when (destination) {
-                            ServerSection.Workflows -> WorkflowsContent(
-                                state = state.workflows,
-                                onOpen = { path ->
-                                    if (path != selectedWorkflowPath) nodeState.removeState(ServerSection.Nodes)
-                                    viewModel.openWorkflow(path)
-                                    section = ServerSection.Nodes
-                                },
-                                onRetry = { viewModel.loadWorkflows(force = true) },
-                            )
-                            ServerSection.Results -> ResultsContent(state = state, server = server)
-                            ServerSection.Nodes -> Unit
-                        }
-                    }
-                }
-
-                val spacing = 12.dp
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(bottom = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(spacing),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (showNodes) {
-                        HorizontalFloatingToolbar(
-                            expanded = true,
-                            modifier = Modifier
-                                .onPlaced { toolbar ->
-                                    bodyCoordinates?.let { body ->
-                                        toolbarBounds = body.localBoundingBoxOf(toolbar, clipBounds = false)
-                                    }
-                                }
-                                .graphicsLayer { alpha = (1f - expansion * 6f).coerceAtLeast(0f) },
-                            colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-                        ) {
-                            IconButton(onClick = { section = ServerSection.Workflows }) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.List,
-                                    contentDescription = stringResource(R.string.workflows),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(onClick = { section = ServerSection.Results }) {
-                                Icon(
-                                    imageVector = Icons.Filled.Star,
-                                    contentDescription = stringResource(R.string.results),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    val queueCount = state.queue?.let { it.running.size + it.pending.size } ?: 0
-                    val layoutDirection = LocalLayoutDirection.current
-                    BadgedBox(
-                        modifier = Modifier.graphicsLayer {
-                            // Move to the position the button will occupy without the toolbar.
-                            if (showNodes) {
-                                val direction = if (layoutDirection == LayoutDirection.Ltr) -1 else 1
-                                val travel = (toolbarBounds.width + spacing.roundToPx()) / 2f
-                                translationX = direction * travel * expansion
-                                translationY = (toolbarBounds.height - size.height).coerceAtLeast(0f) / 2f * expansion
-                            }
-                        },
-                        badge = {
-                            if (queueCount > 0) {
-                                Badge { Text(queueCount.toString()) }
-                            }
-                        },
-                    ) {
-                        FloatingActionButton(
-                            onClick = { showQueueSheet = true },
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = stringResource(R.string.queue),
-                            )
-                        }
-                    }
-                }
-
-                if (transition.currentState != section) {
-                    // Neither the clipped list nor the controls behind it should accept a tap.
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
-                                }
-                            },
+                nodeState.SaveableStateProvider(ServerSection.Nodes) {
+                    NodesContent(
+                        state = state,
+                        onShowInputs = { inputsGraph = it },
+                        onClearWorkflow = viewModel::dismissWorkflow,
+                        onRetryWorkflow = { selectedWorkflowPath?.let(viewModel::openWorkflow) },
                     )
                 }
             }
+        }
+
+        if (destination != ServerSection.Nodes) {
+            val workflows = destination == ServerSection.Workflows
+            SectionReveal(
+                toolbarBounds = { toolbarBounds },
+                expansion = { expansion },
+            ) {
+                ServerPage(
+                    onBack = ::navigateBack,
+                    title = {
+                        Text(
+                            text = stringResource(if (workflows) R.string.workflows else R.string.results),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    actions = {
+                        TextButton(onClick = { showQueueSheet = true }) {
+                            Text(stringResource(R.string.queue))
+                            if (queueCount > 0) {
+                                Spacer(Modifier.width(6.dp))
+                                Badge { Text(queueCount.toString()) }
+                            }
+                        }
+                    },
+                    error = if (workflows) null else state.error,
+                    onRetry = viewModel::refresh,
+                    appearance = { appearance },
+                    loading = if (workflows) !state.workflows.loaded else state.isLoading,
+                ) {
+                    if (workflows) {
+                        WorkflowsContent(
+                            state = state.workflows,
+                            onOpen = { path ->
+                                if (path != selectedWorkflowPath) nodeState.removeState(ServerSection.Nodes)
+                                viewModel.openWorkflow(path)
+                                section = ServerSection.Nodes
+                            },
+                            onRetry = { viewModel.loadWorkflows(force = true) },
+                        )
+                    } else {
+                        ResultsContent(state = state, server = server)
+                    }
+                }
+            }
+        }
+
+        if (showNodes) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .graphicsLayer { alpha = (1f - expansion * 6f).coerceAtLeast(0f) }
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HorizontalFloatingToolbar(
+                    expanded = true,
+                    modifier = Modifier.onPlaced { toolbar ->
+                        screenCoordinates?.let { screen ->
+                            toolbarBounds = screen.localBoundingBoxOf(toolbar, clipBounds = false)
+                        }
+                    },
+                    colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                ) {
+                    IconButton(onClick = { section = ServerSection.Workflows }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.List,
+                            contentDescription = stringResource(R.string.workflows),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { section = ServerSection.Results }) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = stringResource(R.string.results),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                BadgedBox(badge = { if (queueCount > 0) Badge { Text(queueCount.toString()) } }) {
+                    FloatingActionButton(
+                        onClick = { showQueueSheet = true },
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = stringResource(R.string.queue),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (transition.currentState != section) {
+            // Neither the clipped page nor the controls behind it should accept a tap.
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    },
+            )
         }
     }
 
@@ -383,24 +353,86 @@ fun ServerScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SectionReveal(
-    toolbarBounds: () -> Rect,
-    expansion: () -> Float,
-    appearance: () -> Float,
-    loading: Boolean,
+private fun ServerPage(
+    onBack: () -> Unit,
+    title: @Composable () -> Unit,
+    error: String?,
+    onRetry: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {},
+    appearance: () -> Float = { 1f },
+    loading: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val toolbarColor = MaterialTheme.colorScheme.primaryContainer
-    val surfaceColor = MaterialTheme.colorScheme.surface
-    // A late server response should enter with the same motion as cached content.
+    val motionScheme = MaterialTheme.motionScheme
+    val effectsSpec = motionScheme.defaultEffectsSpec<Float>()
+    // Late data can enter on its own without restarting the app bar.
     val dataAppearance by animateFloatAsState(
         targetValue = if (loading) 0f else 1f,
         animationSpec = tween(180),
         label = "Loaded section",
     )
 
-    // Keep the list at its final size and expand only the clip around it.
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0),
+        topBar = {
+            TopAppBar(
+                modifier = Modifier.sectionEntrance(appearance),
+                title = title,
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.back),
+                        )
+                    }
+                },
+                actions = actions,
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .padding(innerPadding)
+                .fillMaxSize()
+                .sectionEntrance {
+                    if (loading) appearance() else minOf(appearance(), dataAppearance)
+                },
+        ) {
+            AnimatedContent(
+                targetState = error,
+                transitionSpec = {
+                    (fadeIn(effectsSpec) + expandVertically(motionScheme.defaultSpatialSpec<IntSize>())) togetherWith
+                        (fadeOut(effectsSpec) + shrinkVertically(motionScheme.defaultSpatialSpec<IntSize>()))
+                },
+                label = "error",
+            ) { message ->
+                if (message != null) ErrorCard(message = message, onRetry = onRetry)
+            }
+
+            if (loading) LoadingState() else content()
+        }
+    }
+}
+
+private fun Modifier.sectionEntrance(progress: () -> Float) = graphicsLayer {
+    alpha = progress()
+    translationY = 24.dp.toPx() * (1f - alpha)
+}
+
+@Composable
+private fun SectionReveal(
+    toolbarBounds: () -> Rect,
+    expansion: () -> Float,
+    content: @Composable () -> Unit,
+) {
+    val toolbarColor = MaterialTheme.colorScheme.primaryContainer
+    val surfaceColor = MaterialTheme.colorScheme.surface
+
+    // The app bar and body share a single clip in full-screen coordinates.
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -413,7 +445,7 @@ private fun SectionReveal(
                         drawContent()
                     } else {
                         // Fade the nodes before the moving edge crosses the section heading.
-                        drawRect(surfaceColor, alpha = (fraction / 0.8f).coerceAtMost(1f))
+                        drawRect(surfaceColor, alpha = (fraction * fraction / 0.8f).coerceAtMost(1f))
                         val start = toolbarBounds()
                         val bounds = lerp(start, size.toRect(), fraction)
                         val radius = CornerRadius(start.height / 2f * (1f - fraction))
@@ -425,13 +457,9 @@ private fun SectionReveal(
                         }
                     }
                 }
-            }
-            .graphicsLayer {
-                alpha = if (loading) appearance() else minOf(appearance(), dataAppearance)
-                translationY = 24.dp.toPx() * (1f - alpha)
             },
     ) {
-        if (loading) LoadingState() else content()
+        content()
     }
 }
 
@@ -607,15 +635,9 @@ private fun WorkflowsContent(
         )
         else -> LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = navigationBarsContentPadding(bottom = 96.dp),
+            contentPadding = navigationBarsContentPadding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item {
-                Text(
-                    text = stringResource(R.string.workflows),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-            }
             items(state.items, key = { it }) { path ->
                 Card(
                     onClick = { onOpen(path) },
@@ -845,7 +867,7 @@ private fun ResultsContent(state: ServerUiState, server: Server) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 140.dp),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = navigationBarsContentPadding(bottom = 96.dp),
+            contentPadding = navigationBarsContentPadding(bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
