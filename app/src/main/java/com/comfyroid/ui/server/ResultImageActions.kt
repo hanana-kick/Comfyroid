@@ -23,6 +23,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
@@ -43,6 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.comfyroid.R
@@ -90,31 +94,43 @@ internal fun ResultImageActions(
         ActivityResultContracts.CreateDocument(image.downloadMimeType()),
     ) { uri -> if (uri != null) download(uri) }
 
-    HorizontalFloatingToolbar(
-        expanded = true,
+    Row(
         modifier = modifier.navigationBarsPadding().padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = { onShowInfo(true) }) {
-            Icon(Icons.Filled.Info, stringResource(R.string.info))
+        HorizontalFloatingToolbar(expanded = true) {
+            IconButton(onClick = { onShowInfo(true) }) {
+                Icon(Icons.Filled.Info, stringResource(R.string.info))
+            }
+            IconButton(
+                enabled = !downloading && image.type == "output",
+                onClick = { action = EditAction.Delete },
+            ) {
+                Icon(Icons.Filled.Delete, stringResource(R.string.image_delete))
+            }
         }
-        IconButton(
-            enabled = !downloading,
+
+        val downloadLabel = stringResource(R.string.image_download)
+        FloatingActionButton(
             onClick = {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) download(null)
-                else createFile.launch(image.downloadName())
+                if (!downloading) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) download(null)
+                    else createFile.launch(image.downloadName())
+                }
             },
+            modifier = Modifier.semantics {
+                contentDescription = downloadLabel
+                if (downloading) disabled()
+            },
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ) {
             if (downloading) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             } else {
-                Icon(painterResource(R.drawable.ic_download), stringResource(R.string.image_download))
+                Icon(painterResource(R.drawable.ic_download), contentDescription = null)
             }
-        }
-        IconButton(
-            enabled = !downloading && image.type == "output",
-            onClick = { action = EditAction.Delete },
-        ) {
-            Icon(Icons.Filled.Delete, stringResource(R.string.image_delete))
         }
     }
 
