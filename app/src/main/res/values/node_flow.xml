@@ -1,0 +1,8 @@
+<resources>
+    <string name="node_expanded">Expanded</string>
+    <string name="node_collapsed">Collapsed</string>
+    <string name="node_inputs">Inputs</string>
+    <string name="node_outputs">Outputs</string>
+    <string name="node_socket">%1$s → %2$s</string>
+    <string name="node_jump">Go to node %1$s</string>
+</resources>

@@ -1,0 +1,8 @@
+<resources>
+    <string name="node_expanded">펼침</string>
+    <string name="node_collapsed">접힘</string>
+    <string name="node_inputs">입력</string>
+    <string name="node_outputs">출력</string>
+    <string name="node_socket">%1$s → %2$s</string>
+    <string name="node_jump">노드 %1$s로 이동</string>
+</resources>
