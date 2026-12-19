@@ -192,14 +192,17 @@ class ServerViewModel(
         }
     }
 
+    fun imageNote(prompt: String, image: ComfyImage): String = imageEdits.note(prompt, image)
+
     // A refresh must not race an edit. Dismissing the viewer should not cancel a
     // file operation between the remote write and its history update.
-    suspend fun editImage(entry: HistoryEntry, image: ComfyImage, newName: String?): Boolean =
+    suspend fun editImage(entry: HistoryEntry, image: ComfyImage, newName: String?, note: String): Boolean =
         viewModelScope.async {
             loadMutex.withLock {
                 val current = _uiState.value.history.firstOrNull { it.promptId == entry.promptId }
                 if (current == null || image !in current.images) throw IOException("Image no longer in history")
-                val synced = imageEdits.edit(current, image, newName)
+                val synced = newName == image.filename || imageEdits.edit(current, image, newName)
+                imageEdits.updateNote(entry.promptId, image, newName, note)
                 _uiState.update { state ->
                     state.copy(history = state.history.mapNotNull {
                         if (it.promptId == current.promptId) it.withImageEdit(image, newName) else it

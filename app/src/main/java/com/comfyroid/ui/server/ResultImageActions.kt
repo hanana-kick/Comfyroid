@@ -57,7 +57,7 @@ import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private enum class EditAction { Rename, Delete }
+private enum class EditAction { Edit, Delete }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -71,6 +71,7 @@ internal fun ResultImageActions(
     modifier: Modifier = Modifier,
 ) {
     var action by remember(image) { mutableStateOf<EditAction?>(null) }
+    var note by remember(entry.promptId, image) { mutableStateOf(viewModel.imageNote(entry.promptId, image)) }
     val app = LocalContext.current.applicationContext
     var downloading by remember { mutableStateOf(false) }
 
@@ -119,22 +120,24 @@ internal fun ResultImageActions(
 
     if (showInfo) {
         ModalBottomSheet(onDismissRequest = { onShowInfo(false) }) {
-            MetadataPanel(entry, image) { action = EditAction.Rename }
+            MetadataPanel(entry, image, note) { action = EditAction.Edit }
         }
     }
     action?.let { edit ->
         EditImageDialog(
             action = edit,
             image = image,
+            initialNote = note,
             onDismiss = { action = null },
-            onSubmit = { name ->
-                val synced = viewModel.editImage(entry, image, name)
+            onSubmit = { name, newNote ->
+                val synced = viewModel.editImage(entry, image, name, newNote)
+                note = newNote
                 if (name == null) {
                     val message = if (synced) R.string.image_deleted else R.string.image_history_failed
                     Toast.makeText(app, message, Toast.LENGTH_LONG).show()
                 }
                 action = null
-                onEdited(name)
+                if (name != image.filename) onEdited(name)
             },
         )
     }
@@ -144,12 +147,14 @@ internal fun ResultImageActions(
 private fun EditImageDialog(
     action: EditAction,
     image: ComfyImage,
+    initialNote: String,
     onDismiss: () -> Unit,
-    onSubmit: suspend (String?) -> Unit,
+    onSubmit: suspend (String?, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val deleting = action == EditAction.Delete
     var input by remember { mutableStateOf(image.filename.substringBeforeLast('.')) }
+    var note by remember { mutableStateOf(initialNote) }
     val suffix = "." + image.filename.substringAfterLast('.')
     val name = if (deleting) null else input.trim() + suffix
     val invalid = name != null && !isValidImageName(name)
@@ -158,7 +163,7 @@ private fun EditImageDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(stringResource(if (deleting) R.string.image_delete else R.string.image_rename)) },
+        title = { Text(stringResource(if (deleting) R.string.image_delete else R.string.image_edit)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (deleting) {
@@ -166,12 +171,23 @@ private fun EditImageDialog(
                 } else {
                     OutlinedTextField(
                         value = input,
-                        onValueChange = { input = it; error = null },
+                        onValueChange = {
+                            input = it
+                            error = null
+                        },
                         enabled = !busy,
                         singleLine = true,
                         label = { Text(stringResource(R.string.image_file_name)) },
                         suffix = { Text(suffix) },
                         isError = invalid || error != null,
+                    )
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        enabled = !busy,
+                        minLines = 2,
+                        maxLines = 4,
+                        label = { Text(stringResource(R.string.image_note)) },
                     )
                 }
                 val message = if (invalid) R.string.image_name_invalid else error
@@ -182,13 +198,13 @@ private fun EditImageDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = !busy && !invalid && name != image.filename,
+                enabled = !busy && !invalid && (name != image.filename || note.trim() != initialNote),
                 onClick = {
                     busy = true
                     error = null
                     scope.launch {
                         try {
-                            onSubmit(name)
+                            onSubmit(name, note.trim())
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: FileAlreadyExistsException) {
@@ -217,7 +233,7 @@ private fun EditImageDialog(
 }
 
 @Composable
-private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, onRename: () -> Unit) {
+private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, note: String, onEdit: () -> Unit) {
     LazyColumn(
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -236,8 +252,8 @@ private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, onRename: () -
                     }
                 }
                 if (image.type == "output") {
-                    IconButton(onClick = onRename) {
-                        Icon(Icons.Filled.Edit, stringResource(R.string.image_rename))
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Filled.Edit, stringResource(R.string.image_edit))
                     }
                 }
             }
@@ -245,6 +261,9 @@ private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, onRename: () -
                 Text(stringResource(R.string.image_preview_only), style = MaterialTheme.typography.bodySmall)
             }
             HorizontalDivider(Modifier.padding(top = 12.dp))
+        }
+        if (note.isNotBlank()) {
+            item { MetadataRow(stringResource(R.string.image_note), note) }
         }
         item { MetadataRow(stringResource(R.string.prompt), entry.promptId) }
         item {

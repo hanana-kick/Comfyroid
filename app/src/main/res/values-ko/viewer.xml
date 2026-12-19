@@ -1,7 +1,8 @@
 <resources>
     <string name="image_info">이미지 정보</string>
     <string name="image_file_name">파일 이름</string>
-    <string name="image_rename">이름 변경</string>
+    <string name="image_edit">이미지 정보 편집</string>
+    <string name="image_note">메모 (이 기기)</string>
     <string name="image_download">원본 다운로드</string>
     <string name="image_downloaded">%1$s 저장 완료</string>
     <string name="image_download_failed">원본 이미지를 저장하지 못했습니다.</string>

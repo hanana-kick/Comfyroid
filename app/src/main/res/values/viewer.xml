@@ -1,7 +1,8 @@
 <resources>
     <string name="image_info">Image details</string>
     <string name="image_file_name">File name</string>
-    <string name="image_rename">Rename image</string>
+    <string name="image_edit">Edit image details</string>
+    <string name="image_note">Note (on this device)</string>
     <string name="image_download">Download original</string>
     <string name="image_downloaded">Saved %1$s</string>
     <string name="image_download_failed">Could not save the original image.</string>

@@ -54,6 +54,20 @@ fun HistoryEntry.withImageEdit(image: ComfyImage, newName: String?): HistoryEntr
 class ImageEdits(context: Context, private val server: Server) {
     private val edits = context.getSharedPreferences("image_edits", Context.MODE_PRIVATE)
 
+    private fun noteKey(prompt: String, image: ComfyImage): String =
+        Json.encodeToString(listOf(server.id, server.baseUrl, prompt, image.subfolder, image.filename))
+
+    fun note(prompt: String, image: ComfyImage): String =
+        edits.getString(noteKey(prompt, image), null).orEmpty()
+
+    fun updateNote(prompt: String, image: ComfyImage, newName: String?, note: String) {
+        val editor = edits.edit().remove(noteKey(prompt, image))
+        if (newName != null && note.isNotBlank()) {
+            editor.putString(noteKey(prompt, image.copy(filename = newName)), note)
+        }
+        editor.apply()
+    }
+
     // Gallery moves files without rewriting ComfyUI's saved output descriptors.
     // Resolve each original name once, even after a chain of renames or name reuse.
     private fun key(prompt: String, folder: String): String =
