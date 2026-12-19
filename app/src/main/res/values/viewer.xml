@@ -1,0 +1,18 @@
+<resources>
+    <string name="image_info">Image details</string>
+    <string name="image_file_name">File name</string>
+    <string name="image_rename">Rename image</string>
+    <string name="image_download">Download original</string>
+    <string name="image_downloaded">Saved %1$s</string>
+    <string name="image_download_failed">Could not save the original image.</string>
+    <string name="image_delete">Delete image</string>
+    <string name="image_delete_message">Permanently delete “%1$s” from the server and remove it from the results history? This cannot be undone.</string>
+    <string name="image_deleted">Image deleted.</string>
+    <string name="image_history_failed">Image deleted, but server history could not be updated.</string>
+    <string name="image_edit_failed">Could not update the image. Check the connection and the file on the server.</string>
+    <string name="image_edit_unsupported">Install Comfyroid Images or ComfyUI-Gallery on the server to manage images.</string>
+    <string name="image_name_conflict">A file already has this name. Choose another name.</string>
+    <string name="image_name_invalid">Enter a valid file name.</string>
+    <string name="image_unavailable">Image unavailable.</string>
+    <string name="image_preview_only">Temporary previews can only be downloaded.</string>
+</resources>

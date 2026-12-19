@@ -11,34 +11,23 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,18 +61,16 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.core.view.WindowCompat
 import coil3.compose.AsyncImage
 import com.comfyroid.R
 import com.comfyroid.data.Server
-import com.comfyroid.data.comfy.ComfyImage
 import com.comfyroid.data.comfy.HistoryEntry
 import com.comfyroid.data.comfy.imageUrl
-import java.text.DateFormat
-import java.util.Date
+import com.comfyroid.data.comfy.withImageEdit
 import kotlin.math.abs
 
 internal class ResultThumbnail {
@@ -94,16 +81,16 @@ internal class ResultThumbnail {
 
 internal class ViewerSelection(val entry: HistoryEntry, val thumbnail: ResultThumbnail)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ResultViewer(
     selection: ViewerSelection,
     server: Server,
+    viewModel: ServerViewModel,
     onDismiss: () -> Unit,
 ) {
-    val entry = selection.entry
+    var entry by remember(selection) { mutableStateOf(selection.entry) }
     val pager = rememberPagerState { entry.images.size }
-    val image = entry.images[pager.currentPage]
+    val image = entry.images[pager.currentPage.coerceAtMost(entry.images.lastIndex)]
     var showInfo by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
@@ -144,21 +131,29 @@ internal fun ResultViewer(
             },
         ) { page ->
             val item = entry.images[page]
-            AsyncImage(
-                model = imageUrl(server, item),
-                placeholder = if (page == 0) source.painter else null,
-                contentDescription = item.filename,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-                    .imageGestures(zoom) { showInfo = true }
-                    .graphicsLayer {
-                        scaleX = zoom.scale
-                        scaleY = zoom.scale
-                        translationX = zoom.offset.x
-                        translationY = zoom.offset.y
-                        transformOrigin = TransformOrigin(0f, 0f)
-                    },
-            )
+            var failed by remember(item) { mutableStateOf(false) }
+            if (failed) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(stringResource(R.string.image_unavailable), color = Color.White)
+                }
+            } else {
+                AsyncImage(
+                    model = imageUrl(server, item),
+                    placeholder = if (page == 0) source.painter else null,
+                    contentDescription = item.filename,
+                    onError = { failed = true },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                        .imageGestures(zoom) { showInfo = true }
+                        .graphicsLayer {
+                            scaleX = zoom.scale
+                            scaleY = zoom.scale
+                            translationX = zoom.offset.x
+                            translationY = zoom.offset.y
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        },
+                )
+            }
         }
         if (hero) ThumbnailTransition(source) { progress.value }
 
@@ -187,24 +182,26 @@ internal fun ResultViewer(
                 }
             }
         }
-        HorizontalFloatingToolbar(
-            expanded = true,
-            modifier = Modifier.align(Alignment.BottomCenter)
-                .navigationBarsPadding().padding(16.dp)
-                .graphicsLayer {
-                    alpha = progress.value
-                    translationY = 20.dp.toPx() * (1f - alpha)
-                },
-        ) {
-            IconButton(onClick = { showInfo = true }) {
-                Icon(Icons.Filled.Info, stringResource(R.string.info))
-            }
-        }
-    }
-    if (showInfo) {
-        ModalBottomSheet(onDismissRequest = { showInfo = false }) {
-            MetadataPanel(entry, image)
-        }
+        ResultImageActions(
+            viewModel = viewModel,
+            entry = entry,
+            image = image,
+            showInfo = showInfo,
+            onShowInfo = { showInfo = it },
+            onEdited = { newName ->
+                val updated = entry.withImageEdit(image, newName)
+                if (updated == null) {
+                    onDismiss()
+                } else {
+                    entry = updated
+                    pager.requestScrollToPage(pager.currentPage.coerceAtMost(updated.images.lastIndex))
+                }
+            },
+            modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer {
+                alpha = progress.value
+                translationY = 20.dp.toPx() * (1f - alpha)
+            },
+        )
     }
 }
 
@@ -240,9 +237,13 @@ private class ImageZoom {
     var scale by mutableFloatStateOf(1f)
     var offset by mutableStateOf(Offset.Zero)
 
-    fun transform(focus: Offset, factor: Float, pan: Offset) {
+    fun transform(focus: Offset, factor: Float, pan: Offset, size: IntSize) {
         val next = (scale * factor).coerceIn(1f, 5f)
-        offset = if (next == 1f) Offset.Zero else focus + (offset - focus) * (next / scale) + pan
+        val moved = focus + (offset - focus) * (next / scale) + pan
+        offset = Offset(
+            moved.x.coerceIn(size.width * (1f - next), 0f),
+            moved.y.coerceIn(size.height * (1f - next), 0f),
+        )
         scale = next
     }
 }
@@ -250,7 +251,7 @@ private class ImageZoom {
 private fun Modifier.imageGestures(zoom: ImageZoom, onInfo: () -> Unit): Modifier =
     pointerInput(zoom) {
         detectTapGestures(onDoubleTap = { point ->
-            zoom.transform(point, if (zoom.scale > 1f) 0f else 3f, Offset.Zero)
+            zoom.transform(point, if (zoom.scale > 1f) 0f else 3f, Offset.Zero, size)
         })
     }.pointerInput(zoom) {
         val distance = 48.dp.toPx()
@@ -267,7 +268,7 @@ private fun Modifier.imageGestures(zoom: ImageZoom, onInfo: () -> Unit): Modifie
                     val pan = event.calculatePan()
                     val factor = event.calculateZoom()
                     if (focus.isSpecified && factor.isFinite() && (factor != 1f || pan != Offset.Zero)) {
-                        zoom.transform(focus, factor, pan)
+                        zoom.transform(focus, factor, pan, size)
                         event.changes.forEach { it.consume() }
                     }
                 } else if (canOpen && pressed == 1) {
@@ -287,104 +288,3 @@ private fun Modifier.imageGestures(zoom: ImageZoom, onInfo: () -> Unit): Modifie
             } while (pressed > 0)
         }
     }
-
-@Composable
-private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage) {
-    LazyColumn(
-        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item { Text(stringResource(R.string.metadata), style = MaterialTheme.typography.headlineSmall) }
-        item { MetadataRow(stringResource(R.string.image), image.filename) }
-        item { MetadataRow(stringResource(R.string.prompt), entry.promptId) }
-        item {
-            MetadataRow(
-                label = stringResource(R.string.status),
-                value = entry.status ?: if (entry.completed) "completed" else "unknown",
-            )
-        }
-        item {
-            MetadataRow(
-                label = stringResource(R.string.model),
-                value = entry.graph.modelName ?: stringResource(R.string.unknown),
-            )
-        }
-        item {
-            MetadataRow(
-                label = stringResource(R.string.node_count),
-                value = entry.nodeCount.toString(),
-            )
-        }
-        entry.createdAt?.let { timestamp ->
-            item {
-                MetadataRow(
-                    label = stringResource(R.string.created_at),
-                    value = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                        .format(Date(timestamp)),
-                )
-            }
-        }
-        val inputs = entry.graph.editableInputs
-        if (inputs.isNotEmpty()) {
-            item {
-                HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                Text(
-                    text = stringResource(R.string.generation_inputs),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            inputs.groupBy({ it.first }, { it.second }).forEach { (node, nodeInputs) ->
-                item(key = "node-${node.id}") {
-                    Text(
-                        text = "${node.classType}  #${node.id}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                items(nodeInputs, key = { "${node.id}-${it.name}" }) { input ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = input.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = input.value.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MetadataRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.4f),
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
-    }
-}

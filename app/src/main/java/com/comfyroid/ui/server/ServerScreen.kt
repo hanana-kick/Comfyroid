@@ -115,6 +115,7 @@ import com.comfyroid.data.comfy.HistoryEntry
 import com.comfyroid.data.comfy.QueueEntry
 import com.comfyroid.data.comfy.WorkflowGraph
 import com.comfyroid.data.comfy.imageUrl
+import com.comfyroid.data.comfy.isImageFile
 import com.comfyroid.ui.navigationBarsContentPadding
 import java.time.Instant
 import java.time.LocalDate
@@ -182,7 +183,8 @@ fun ServerScreen(
             viewModel.observe()
         }
     }
-    LaunchedEffect(section) {
+    LaunchedEffect(section, viewModel) {
+        viewModel.showResults(section == ServerSection.Results)
         if (section == ServerSection.Workflows) viewModel.loadWorkflows()
     }
 
@@ -358,7 +360,7 @@ fun ServerScreen(
         }
 
         viewer?.let { selection ->
-            ResultViewer(selection, server, onDismiss = { viewer = null })
+            ResultViewer(selection, server, viewModel, onDismiss = { viewer = null })
         }
     }
 
@@ -850,10 +852,17 @@ private fun ResultsContent(
 ) {
     var grouping by rememberSaveable { mutableStateOf(ResultGrouping.Date) }
     val unknown = stringResource(R.string.unknown)
-    val results = remember(state.history) { state.history.filter { it.images.isNotEmpty() } }
+    val results = remember(state.history) {
+        state.history.mapNotNull { entry ->
+            val images = entry.images.filter { it.isImageFile() }
+            if (images.isEmpty()) null else entry.copy(images = images)
+        }
+    }
 
     if (results.isEmpty()) {
-        if (state.error == null && !state.isLoading) {
+        if (state.loadingResults) {
+            LoadingState()
+        } else if (state.error == null && !state.isLoading) {
             EmptyMessage(
                 title = stringResource(R.string.results_empty_title),
                 body = stringResource(R.string.results_empty_body),
