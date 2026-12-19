@@ -103,7 +103,9 @@ class ComfyApi(
                 .addPathSegment("object_info")
                 .addPathSegment(classType)
                 .build()
-            parseInputSpecs(get(url.toString()), classType)
+            val schema = json.parseToJsonElement(get(url.toString())).jsonObjectOrNull()?.get(classType)
+                as? JsonObject ?: throw IOException("Missing node input schema")
+            parseInputSpecs(schema)
         }
 
     suspend fun workflowDocument(server: Server, path: String): WorkflowDocument =
@@ -314,7 +316,7 @@ private fun JsonObject?.toPromptGraph(): WorkflowGraph {
     )
 }
 
-private fun JsonObject.toWorkflowGraph(): WorkflowGraph {
+internal fun JsonObject.toWorkflowGraph(): WorkflowGraph {
     val linksById = mutableMapOf<String, GraphLink>()
     (this["links"] as? JsonArray).orEmpty().forEach { element ->
         fun field(index: Int, key: String): JsonElement? = when (element) {

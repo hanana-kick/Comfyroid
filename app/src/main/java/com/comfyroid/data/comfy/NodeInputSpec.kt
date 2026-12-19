@@ -2,7 +2,6 @@ package com.comfyroid.data.comfy
 
 import java.io.IOException
 import java.math.BigDecimal
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,11 +16,12 @@ internal data class NodeInputSpec(
     val min: BigDecimal? = null,
     val max: BigDecimal? = null,
     val multiline: Boolean = false,
+    val variants: Map<String, Map<String, NodeInputSpec>>? = null,
+    val typedOptions: List<JsonPrimitive> = emptyList(),
 )
 
-internal fun parseInputSpecs(body: String, classType: String): Map<String, NodeInputSpec> {
-    val node = Json.parseToJsonElement(body).jsonObject[classType] as? JsonObject
-    val input = node?.get("input") as? JsonObject ?: throw IOException("Missing node input schema")
+internal fun parseInputSpecs(node: JsonObject): Map<String, NodeInputSpec> {
+    val input = node["input"] as? JsonObject ?: throw IOException("Missing node input schema")
     val order = node["input_order"] as? JsonObject
     return buildMap {
         for (group in listOf("required", "optional")) {
@@ -46,6 +46,15 @@ private fun JsonArray.toInputSpec(required: Boolean): NodeInputSpec? {
         is JsonPrimitive -> type.contentOrNull ?: throw IOException("Missing input type")
         else -> return null
     }
+    if (kind == "COMFY_DYNAMICCOMBO_V3") {
+        val options = (getOrNull(1) as? JsonObject)?.get("options") as? JsonArray ?: return null
+        val variants = options.filterIsInstance<JsonObject>().associate { option ->
+            val key = (option["key"] as? JsonPrimitive)?.contentOrNull ?: return null
+            val children = option["inputs"] as? JsonObject ?: return null
+            key to parseInputSpecs(JsonObject(mapOf("input" to children)))
+        }
+        return NodeInputSpec("STRING", required, variants = variants)
+    }
     when (kind) {
         "INT", "FLOAT", "STRING", "BOOLEAN", "COMBO" -> Unit
         else -> return null
@@ -54,17 +63,19 @@ private fun JsonArray.toInputSpec(required: Boolean): NodeInputSpec? {
     fun property(key: String) = config?.get(key) as? JsonPrimitive
     if (property("forceInput")?.booleanOrNull == true) return null
     if (property("multiselect")?.booleanOrNull == true || config?.get("default") is JsonArray) return null
-    val choices = if (kind == "COMBO") {
+    val options = if (kind == "COMBO") {
         val options = type as? JsonArray ?: config?.get("options") as? JsonArray
             ?: throw IOException("Missing combo options")
-        options.map { (it as? JsonPrimitive)?.contentOrNull ?: return null }
+        options.map { (it as? JsonPrimitive)?.takeIf { option -> option.contentOrNull != null } ?: return null }
     } else {
         emptyList()
     }
     return NodeInputSpec(
         kind = kind,
         required = required,
-        choices = choices,
+        // Mixed options (e.g. "auto", 8, 10) must retain JSON number types.
+        choices = if (options.all { it.isString }) options.map { it.content } else emptyList(),
+        typedOptions = if (options.any { !it.isString }) options else emptyList(),
         min = property("min")?.contentOrNull?.toBigDecimalOrNull(),
         max = property("max")?.contentOrNull?.toBigDecimalOrNull(),
         multiline = property("multiline")?.booleanOrNull == true,
