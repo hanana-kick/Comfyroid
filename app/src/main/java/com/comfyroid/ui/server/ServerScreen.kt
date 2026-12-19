@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -206,6 +205,7 @@ fun ServerScreen(
     ) {
         if (showNodes) {
             ServerPage(
+                connection = state,
                 // Move the whole server page without shifting the toolbar's reveal origin.
                 modifier = Modifier.graphicsLayer {
                     val scale = 1f - 0.035f * expansion
@@ -251,6 +251,7 @@ fun ServerScreen(
                 expansion = { expansion },
             ) {
                 ServerPage(
+                    connection = state,
                     onBack = ::navigateBack,
                     title = {
                         Text(
@@ -364,6 +365,7 @@ fun ServerScreen(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ServerPage(
+    connection: ServerUiState,
     onBack: () -> Unit,
     title: @Composable () -> Unit,
     error: String?,
@@ -390,6 +392,7 @@ private fun ServerPage(
             TopAppBar(
                 modifier = Modifier.sectionEntrance(appearance),
                 title = title,
+                actions = { ConnectionStatus(connection) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -540,6 +543,8 @@ private fun NodesContent(
 ) {
     val workflows = state.workflows
     val workflowPath = workflows.selectedPath
+    // Leave the initial connection to the app bar. There is no empty result until the first poll.
+    if (workflowPath == null && state.queue == null) return
     val running = state.queue?.running?.firstOrNull()
     val latest = state.history.firstOrNull()
     val promptId = running?.promptId ?: latest?.promptId
@@ -574,29 +579,6 @@ private fun NodesContent(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(
-                            color = if (state.socketConnected) {
-                                MaterialTheme.colorScheme.tertiary
-                            } else {
-                                MaterialTheme.colorScheme.outline
-                            },
-                            shape = CircleShape,
-                        ),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = stringResource(
-                        if (state.socketConnected) R.string.live_socket else R.string.polling,
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
             if (workflowPath != null) {
                 TextButton(onClick = onClearWorkflow) {
                     Text(stringResource(R.string.live))
