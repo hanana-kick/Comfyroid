@@ -39,9 +39,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -94,6 +91,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -309,14 +307,14 @@ fun ServerScreen(
             ) {
                 IconButton(onClick = { section = ServerSection.Workflows }) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.List,
+                        painter = painterResource(R.drawable.ic_workflow),
                         contentDescription = stringResource(R.string.workflows),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 IconButton(onClick = { section = ServerSection.Results }) {
                     Icon(
-                        imageVector = Icons.Filled.Star,
+                        painter = painterResource(R.drawable.ic_gallery),
                         contentDescription = stringResource(R.string.results),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -330,7 +328,7 @@ fun ServerScreen(
                 ) {
                     IconButton(onClick = { showQueueSheet = true }) {
                         Icon(
-                            imageVector = Icons.Filled.PlayArrow,
+                            painter = painterResource(R.drawable.ic_queue),
                             contentDescription = stringResource(R.string.queue),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -677,7 +675,7 @@ private fun WorkflowsContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.List,
+                            painter = painterResource(R.drawable.ic_workflow),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                         )
