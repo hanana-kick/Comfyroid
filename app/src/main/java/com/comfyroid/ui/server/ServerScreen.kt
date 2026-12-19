@@ -136,12 +136,16 @@ fun ServerScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val viewModel: ServerViewModel = viewModel(factory = ServerViewModel.factory(server))
+    val viewModel: ServerViewModel = viewModel(
+        key = "server:${server.id}:${server.baseUrl}",
+        factory = ServerViewModel.factory(server),
+    )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var section by rememberSaveable { mutableStateOf(ServerSection.Nodes) }
     val nodeState = rememberSaveableStateHolder()
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var inputsGraph by remember { mutableStateOf<WorkflowGraph?>(null) }
+    var viewer by remember(server) { mutableStateOf<ViewerSelection?>(null) }
 
     val transition = updateTransition(section, label = "Server section")
     val expansion by transition.animateFloat(
@@ -173,7 +177,7 @@ fun ServerScreen(
     var toolbarBounds by remember { mutableStateOf(Rect.Zero) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(lifecycleOwner) {
+    LaunchedEffect(lifecycleOwner, viewModel) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             viewModel.observe()
         }
@@ -273,7 +277,7 @@ fun ServerScreen(
                             onRetry = { viewModel.loadWorkflows(force = true) },
                         )
                     } else {
-                        ResultsContent(state = state, server = server)
+                        ResultsContent(state, server) { viewer = it }
                     }
                 }
             }
@@ -351,6 +355,10 @@ fun ServerScreen(
                         }
                     },
             )
+        }
+
+        viewer?.let { selection ->
+            ResultViewer(selection, server, onDismiss = { viewer = null })
         }
     }
 
@@ -835,12 +843,16 @@ private fun QueueEntryHeader(entry: QueueEntry, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ResultsContent(state: ServerUiState, server: Server) {
+private fun ResultsContent(
+    state: ServerUiState,
+    server: Server,
+    onOpen: (ViewerSelection) -> Unit,
+) {
     var grouping by rememberSaveable { mutableStateOf(ResultGrouping.Date) }
-    var viewerEntry by remember { mutableStateOf<HistoryEntry?>(null) }
     val unknown = stringResource(R.string.unknown)
+    val results = remember(state.history) { state.history.filter { it.images.isNotEmpty() } }
 
-    if (state.history.isEmpty()) {
+    if (results.isEmpty()) {
         if (state.error == null && !state.isLoading) {
             EmptyMessage(
                 title = stringResource(R.string.results_empty_title),
@@ -850,8 +862,8 @@ private fun ResultsContent(state: ServerUiState, server: Server) {
         return
     }
 
-    val groups = remember(state.history, grouping, unknown) {
-        buildResultGroups(state.history, grouping, unknown)
+    val groups = remember(results, grouping, unknown) {
+        buildResultGroups(results, grouping, unknown)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -893,16 +905,12 @@ private fun ResultsContent(state: ServerUiState, server: Server) {
                     ResultTile(
                         entry = entry,
                         server = server,
-                        onClick = { viewerEntry = entry },
+                        onOpen = onOpen,
                         modifier = Modifier.animateItem(),
                     )
                 }
             }
         }
-    }
-
-    viewerEntry?.let { entry ->
-        ResultViewer(entry = entry, server = server, onDismiss = { viewerEntry = null })
     }
 }
 
@@ -910,12 +918,14 @@ private fun ResultsContent(state: ServerUiState, server: Server) {
 private fun ResultTile(
     entry: HistoryEntry,
     server: Server,
-    onClick: () -> Unit,
+    onOpen: (ViewerSelection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val image = entry.images.first()
+    val thumbnail = remember(entry.promptId) { ResultThumbnail() }
     Card(
-        onClick = onClick,
-        modifier = modifier,
+        onClick = { onOpen(ViewerSelection(entry, thumbnail)) },
+        modifier = modifier.graphicsLayer { alpha = if (thumbnail.hidden) 0f else 1f },
         shape = MaterialTheme.shapes.medium,
     ) {
         Box(
@@ -923,28 +933,13 @@ private fun ResultTile(
                 .fillMaxWidth()
                 .aspectRatio(1f),
         ) {
-            val image = entry.images.firstOrNull()
-            if (image != null) {
-                AsyncImage(
-                    model = imageUrl(server, image),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Warning,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            AsyncImage(
+                model = imageUrl(server, image),
+                contentDescription = image.filename,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().onPlaced { thumbnail.coordinates = it },
+                onSuccess = { thumbnail.painter = it.painter },
+            )
             if (entry.images.size > 1) {
                 Surface(
                     shape = CircleShape,
