@@ -31,22 +31,19 @@ import com.comfyroid.R
 import com.comfyroid.data.comfy.GraphNode
 
 @Composable
-internal fun NodeInputFields(node: GraphNode, session: WorkflowRun?) {
+internal fun NodeInputFields(node: GraphNode, session: WorkflowRun) {
     val fields = node.inputs.withIndex().filter { it.value.linkedNodeId == null }
     if (fields.isEmpty() && !node.hasUnmappedWidgets) return
     val scheme = MaterialTheme.colorScheme
     val caption = MaterialTheme.typography.bodySmall
     HorizontalDivider(Modifier.padding(vertical = 4.dp))
-    if (session != null && session.ready(node) && (node.hasUnmappedWidgets ||
+    if (session.ready(node) && (node.hasUnmappedWidgets ||
             fields.any { it.value.isEditable && !session.canEdit(node, it.value) })
     ) {
         Text(stringResource(R.string.field_unmapped), style = caption, color = scheme.onSurfaceVariant)
     }
-    if (session == null && fields.any { it.value.isEditable }) {
-        Text(stringResource(R.string.field_read_only), style = caption, color = scheme.onSurfaceVariant)
-    }
     for ((index, input) in fields) {
-        if (session == null || !session.canEdit(node, input)) {
+        if (!session.canEdit(node, input)) {
             Column(Modifier.fillMaxWidth()) {
                 Text(input.name, style = caption, color = scheme.onSurfaceVariant)
                 Text(input.value ?: "—", style = MaterialTheme.typography.bodyMedium)

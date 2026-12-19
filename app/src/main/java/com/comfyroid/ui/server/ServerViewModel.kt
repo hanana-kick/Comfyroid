@@ -28,6 +28,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,7 +67,6 @@ data class ServerUiState(
     val progress: GenerationProgress? = null,
     val socketConnected: Boolean = false,
     val workflows: WorkflowsUiState = WorkflowsUiState(),
-    val queuedWorkflows: Map<String, String> = emptyMap(),
 )
 
 class ServerViewModel(
@@ -263,6 +263,7 @@ class ServerViewModel(
         openingWorkflow = viewModelScope.launch {
             try {
                 val document = api.workflowDocument(server, path)
+                ensureActive()
                 val session = WorkflowRun(server, api, viewModelScope, document)
                 _uiState.update {
                     it.copy(
@@ -275,6 +276,7 @@ class ServerViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                ensureActive()
                 _uiState.update {
                     it.copy(
                         workflows = it.workflows.copy(
@@ -288,16 +290,7 @@ class ServerViewModel(
     }
 
     fun runWorkflow() {
-        val workflows = _uiState.value.workflows
-        val path = workflows.selectedPath ?: return
-        workflows.session?.submit(clientId) { promptId ->
-            // The queue API returns prompt IDs without the saved workflow path.
-            _uiState.update { state ->
-                val names = state.queuedWorkflows + (promptId to path)
-                state.copy(queuedWorkflows = if (names.size > 120) names - names.keys.first() else names)
-            }
-            refresh()
-        }
+        _uiState.value.workflows.session?.submit(clientId, ::refresh)
     }
 
     fun dismissWorkflow() {

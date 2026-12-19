@@ -15,7 +15,6 @@
     <string name="field_required">Required</string>
     <string name="field_edit">Editable values</string>
     <string name="field_changed">Custom input</string>
-    <string name="field_read_only">Select a workflow to set its run inputs.</string>
     <string name="field_unmapped">Some inputs could not be matched to saved values.</string>
     <string name="node_input_count">Inputs %1$d</string>
     <string name="node_output_count">Outputs %1$d</string>

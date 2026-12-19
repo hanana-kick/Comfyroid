@@ -44,13 +44,16 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -63,6 +66,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedCard
@@ -73,6 +77,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -122,7 +127,6 @@ import com.comfyroid.R
 import com.comfyroid.data.Server
 import com.comfyroid.data.comfy.HistoryEntry
 import com.comfyroid.data.comfy.QueueEntry
-import com.comfyroid.data.comfy.WorkflowGraph
 import com.comfyroid.data.comfy.imageUrl
 import com.comfyroid.data.comfy.isImageFile
 import com.comfyroid.ui.home.ServerAvatar
@@ -201,6 +205,7 @@ fun ServerScreen(
         if (section == ServerSection.Workflows) viewModel.loadWorkflows()
     }
 
+    val openWorkflows = { section = ServerSection.Workflows }
     val selectedWorkflowPath = state.workflows.selectedPath
     val session = state.workflows.session
     // Finish closing the list at its original toolbar position before making room for Play.
@@ -246,13 +251,14 @@ fun ServerScreen(
                     translationY = 16.dp.toPx() * expansion
                 },
                 onBack = ::navigateBack,
-                title = { ServerTitle(server, state) },
+                title = { ServerTitle(server, selectedWorkflowPath) },
                 error = state.error,
                 onRetry = viewModel::refresh,
             ) {
                 nodeState.SaveableStateProvider(ServerSection.Nodes) {
                     NodesContent(
-                        state = state,
+                        workflows = state.workflows,
+                        onSelectWorkflow = openWorkflows,
                         onRetryWorkflow = { selectedWorkflowPath?.let(viewModel::openWorkflow) },
                     )
                 }
@@ -323,7 +329,7 @@ fun ServerScreen(
                             .graphicsLayer { alpha = (1f - expansion * 6f).coerceAtLeast(0f) },
                         colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
                     ) {
-                        IconButton(onClick = { section = ServerSection.Workflows }) {
+                        IconButton(onClick = openWorkflows) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_workflow),
                                 contentDescription = stringResource(R.string.workflows),
@@ -406,16 +412,8 @@ fun ServerScreen(
 }
 
 @Composable
-private fun ServerTitle(server: Server, state: ServerUiState) {
-    val running = state.queue?.running?.firstOrNull()
-    val promptId = running?.promptId ?: state.history.firstOrNull()?.promptId
-    val path = state.workflows.selectedPath ?: state.queuedWorkflows[promptId]
-    val subtitle = when {
-        path != null -> path.substringAfterLast('/').removeSuffix(".json")
-        promptId != null -> stringResource(if (running != null) R.string.running else R.string.latest_result) +
-            " · " + stringResource(R.string.prompt_id, promptId.take(8))
-        else -> null
-    }
+private fun ServerTitle(server: Server, selectedWorkflowPath: String?) {
+    val subtitle = selectedWorkflowPath?.substringAfterLast('/')?.removeSuffix(".json")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ServerAvatar(server, Modifier.size(38.dp))
         Column {
@@ -679,38 +677,66 @@ private fun QueueSheet(state: ServerUiState, onDismiss: () -> Unit) {
 
 @Composable
 private fun NodesContent(
-    state: ServerUiState,
+    workflows: WorkflowsUiState,
+    onSelectWorkflow: () -> Unit,
     onRetryWorkflow: () -> Unit,
 ) {
-    val workflows = state.workflows
     val workflowPath = workflows.selectedPath
-    // Leave the initial connection to the app bar. There is no empty result until the first poll.
-    if (workflowPath == null && state.queue == null) return
     val session = workflows.session
-    val running = state.queue?.running?.firstOrNull()
-    val latest = state.history.firstOrNull()
-    val promptId = running?.promptId ?: latest?.promptId
-
-    val graph = when {
-        workflowPath != null -> session?.graph ?: WorkflowGraph()
-        running != null -> running.graph
-        else -> latest?.graph ?: WorkflowGraph()
-    }
-
     when {
-        workflowPath != null && workflows.isLoadingDetail -> LoadingState()
-        workflowPath != null && workflows.detailError != null -> ErrorCard(
+        workflowPath == null -> WorkflowPrompt(onSelectWorkflow)
+        workflows.isLoadingDetail -> LoadingState()
+        workflows.detailError != null -> ErrorCard(
             message = workflows.detailError,
             onRetry = onRetryWorkflow,
         )
-        graph.nodes.isEmpty() -> if (state.error == null && !state.isLoading) {
-            EmptyMessage(
-                title = stringResource(R.string.nodes_empty_title),
-                body = stringResource(R.string.nodes_empty_body),
-            )
+        session == null || session.graph.nodes.isEmpty() -> EmptyMessage(
+            title = stringResource(R.string.nodes_empty_title),
+            body = stringResource(R.string.nodes_empty_body),
+        )
+        else -> key(workflowPath) {
+            NodeFlow(session = session, modifier = Modifier.fillMaxSize())
         }
-        else -> key(workflowPath ?: promptId) {
-            NodeFlow(graph = graph, session = session, modifier = Modifier.fillMaxSize())
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun WorkflowPrompt(onSelectWorkflow: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(navigationBarsContentPadding(bottom = 96.dp))
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_workflow),
+            contentDescription = null,
+            tint = colors.onPrimaryContainer,
+            modifier = Modifier
+                .size(104.dp)
+                .background(colors.primaryContainer, MaterialShapes.Cookie9Sided.toShape())
+                .padding(28.dp),
+        )
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = stringResource(R.string.select_workflow_title),
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.select_workflow_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onSelectWorkflow) {
+            Text(stringResource(R.string.open_workflow_list))
         }
     }
 }

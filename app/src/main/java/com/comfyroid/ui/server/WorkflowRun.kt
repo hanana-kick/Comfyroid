@@ -95,7 +95,7 @@ class WorkflowRun internal constructor(
         notice = null
     }
 
-    internal fun submit(clientId: String, onQueued: (String) -> Unit) {
+    internal fun submit(clientId: String, onQueued: () -> Unit) {
         if (submitting || graph.nodes.isEmpty()) return
         invalidNode()?.let {
             notice = RunNotice(R.string.workflow_invalid, nodeId = it)
@@ -119,7 +119,7 @@ class WorkflowRun internal constructor(
                 } else {
                     RunNotice(R.string.workflow_partial, nodeId = receipt.failedNode)
                 }
-                onQueued(receipt.promptId)
+                onQueued()
             } catch (error: CancellationException) {
                 throw error
             } catch (_: NoWorkflowOutput) {

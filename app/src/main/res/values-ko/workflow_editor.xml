@@ -15,7 +15,6 @@
     <string name="field_required">필수</string>
     <string name="field_edit">편집 가능한 값</string>
     <string name="field_changed">입력값 변경</string>
-    <string name="field_read_only">워크플로우를 선택하면 실행할 때 쓸 값을 입력할 수 있습니다.</string>
     <string name="field_unmapped">일부 입력은 저장된 값과 연결할 수 없습니다.</string>
     <string name="node_input_count">입력 %1$d</string>
     <string name="node_output_count">출력 %1$d</string>
