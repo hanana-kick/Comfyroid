@@ -39,7 +39,6 @@
     <string name="nodes_empty_body">이 서버에서 프롬프트를 실행하거나 워크플로우를 열어 노드를 확인하세요.</string>
     <string name="workflows_empty_title">워크플로우가 없습니다</string>
     <string name="workflows_empty_body">서버에 저장된 워크플로우가 여기에 표시됩니다.</string>
-    <string name="live">라이브</string>
     <string name="inputs">입력</string>
     <string name="inputs_title">입력 가능한 항목</string>
     <string name="inputs_count">입력 %1$d개</string>

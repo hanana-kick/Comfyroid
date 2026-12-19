@@ -223,7 +223,6 @@ fun ServerScreen(
                 },
                 onBack = ::navigateBack,
                 title = { ServerTitle(server, state) },
-                onLive = if (selectedWorkflowPath == null) null else viewModel::dismissWorkflow,
                 error = state.error,
                 onRetry = viewModel::refresh,
             ) {
@@ -476,7 +475,6 @@ private fun ServerPage(
     error: String?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
-    onLive: (() -> Unit)? = null,
     appearance: () -> Float = { 1f },
     loading: Boolean = false,
     content: @Composable () -> Unit,
@@ -498,12 +496,7 @@ private fun ServerPage(
             TopAppBar(
                 modifier = Modifier.sectionEntrance(appearance),
                 title = title,
-                actions = {
-                    if (onLive != null) {
-                        TextButton(onClick = onLive) { Text(stringResource(R.string.live)) }
-                    }
-                    ConnectionStatus(connected)
-                },
+                actions = { ConnectionStatus(connected) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(

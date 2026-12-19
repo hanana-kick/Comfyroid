@@ -1,0 +1,72 @@
+<resources>
+    <string name="app_name">Comfyroid</string>
+    <string name="home_subtitle">Your ComfyUI servers</string>
+
+    <string name="add_server">Add server</string>
+    <string name="edit_server">Edit server</string>
+    <string name="delete">Delete</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="server_name">Name</string>
+    <string name="server_url">Server URL</string>
+    <string name="server_url_hint">192.168.0.10:8188</string>
+    <string name="server_url_example">Example: 192.168.0.10:8188</string>
+
+    <string name="servers_empty_title">No servers yet</string>
+    <string name="servers_empty_body">Add a ComfyUI server to browse its results and queue.</string>
+
+    <string name="results">Results</string>
+    <string name="queue">Queue</string>
+    <string name="workflows">Workflows</string>
+    <string name="refresh">Refresh</string>
+    <string name="retry">Retry</string>
+    <string name="back">Back</string>
+    <string name="connection_error">Couldn\'t reach server</string>
+
+    <string name="running">Running</string>
+    <string name="running_count">Running (%1$d)</string>
+    <string name="pending_count">Pending (%1$d)</string>
+    <string name="queue_empty_title">Queue is empty</string>
+    <string name="queue_empty_body">Queued prompts will show up here.</string>
+    <string name="results_empty_title">No results yet</string>
+    <string name="results_empty_body">Generated outputs from this server will appear here.</string>
+
+    <string name="no_images">No images</string>
+    <string name="prompt_number">Prompt #%1$d</string>
+    <string name="prompt_id">ID %1$s</string>
+    <string name="latest_result">Latest result</string>
+    <string name="nodes_empty_title">No nodes yet</string>
+    <string name="nodes_empty_body">Run a prompt on this server or open a workflow to inspect its nodes.</string>
+    <string name="workflows_empty_title">No workflows</string>
+    <string name="workflows_empty_body">Workflows saved on this server will appear here.</string>
+    <string name="inputs">Inputs</string>
+    <string name="inputs_title">Editable inputs</string>
+    <string name="inputs_count">%1$d inputs</string>
+    <string name="inputs_empty">This workflow has no editable inputs.</string>
+    <string name="output_slot">OUT %1$d</string>
+    <string name="group_by_date">Date</string>
+    <string name="group_by_model">Model</string>
+    <string name="unknown">Unknown</string>
+    <string name="metadata">Metadata</string>
+    <string name="close">Close</string>
+    <string name="info">Details</string>
+    <string name="model">Model</string>
+    <string name="status">Status</string>
+    <string name="prompt">Prompt</string>
+    <string name="node_count">Nodes</string>
+    <string name="created_at">Created</string>
+    <string name="image">Image</string>
+    <string name="generation_inputs">Generation inputs</string>
+    <string name="node_id_short">Node %1$s</string>
+    <string name="live_socket">Live</string>
+    <string name="polling">Polling</string>
+
+    <plurals name="images_count">
+        <item quantity="one">%1$d image</item>
+        <item quantity="other">%1$d images</item>
+    </plurals>
+    <plurals name="nodes_count">
+        <item quantity="one">%1$d node</item>
+        <item quantity="other">%1$d nodes</item>
+    </plurals>
+</resources>
