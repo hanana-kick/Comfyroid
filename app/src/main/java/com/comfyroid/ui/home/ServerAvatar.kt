@@ -61,7 +61,7 @@ private enum class Preset(val key: String, val label: Int) {
 }
 
 @Composable
-private fun Preset.icon(modifier: Modifier, description: String? = null) {
+private fun Preset.PresetIcon(modifier: Modifier, description: String? = null) {
     when (this) {
         Preset.Home -> Icon(Icons.Filled.Home, description, modifier)
         Preset.Server -> Icon(painterResource(R.drawable.ic_server), description, modifier)
@@ -97,8 +97,8 @@ private fun AvatarPreview(name: String, avatar: String?, photo: Uri?, modifier: 
                     contentScale = ContentScale.Crop,
                     onError = { failed = true },
                 )
-                preset != null -> preset.icon(Modifier.fillMaxSize(0.54f))
-                name.isBlank() -> Preset.Server.icon(Modifier.fillMaxSize(0.54f))
+                preset != null -> preset.PresetIcon(Modifier.fillMaxSize(0.54f))
+                name.isBlank() -> Preset.Server.PresetIcon(Modifier.fillMaxSize(0.54f))
                 else -> Text(
                     text = name.take(name.offsetByCodePoints(0, 1)).uppercase(),
                     style = MaterialTheme.typography.titleLarge,
@@ -153,7 +153,7 @@ internal fun ServerAvatarChooser(
                     border = if (selected) BorderStroke(2.dp, colors.primary) else null,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        preset.icon(Modifier.size(24.dp), stringResource(preset.label))
+                        preset.PresetIcon(Modifier.size(24.dp), stringResource(preset.label))
                     }
                 }
             }
