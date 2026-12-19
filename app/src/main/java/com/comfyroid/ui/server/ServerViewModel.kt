@@ -43,7 +43,7 @@ data class WorkflowsUiState(
     val error: String? = null,
     val items: List<String> = emptyList(),
     val selectedPath: String? = null,
-    val editor: WorkflowEditor? = null,
+    val session: WorkflowRun? = null,
     val isLoadingDetail: Boolean = false,
     val detailError: String? = null,
 )
@@ -66,6 +66,7 @@ data class ServerUiState(
     val progress: GenerationProgress? = null,
     val socketConnected: Boolean = false,
     val workflows: WorkflowsUiState = WorkflowsUiState(),
+    val queuedWorkflows: Map<String, String> = emptyMap(),
 )
 
 class ServerViewModel(
@@ -254,7 +255,7 @@ class ServerViewModel(
             it.copy(
                 workflows = it.workflows.copy(
                     selectedPath = path,
-                    editor = null,
+                    session = null,
                     isLoadingDetail = true,
                     detailError = null,
                 ),
@@ -263,12 +264,12 @@ class ServerViewModel(
         openingWorkflow = viewModelScope.launch {
             try {
                 val document = api.workflowDocument(server, path)
-                val editor = WorkflowEditor(server, path, api, viewModelScope, document)
+                val session = WorkflowRun(server, api, viewModelScope, document)
                 _uiState.update {
                     it.copy(
                         workflows = it.workflows.copy(
                             isLoadingDetail = false,
-                            editor = editor,
+                            session = session,
                         ),
                     )
                 }
@@ -287,13 +288,26 @@ class ServerViewModel(
         }
     }
 
+    fun runWorkflow() {
+        val workflows = _uiState.value.workflows
+        val path = workflows.selectedPath ?: return
+        workflows.session?.submit(clientId) { promptId ->
+            // The queue API returns prompt IDs without the saved workflow path.
+            _uiState.update { state ->
+                val names = state.queuedWorkflows + (promptId to path)
+                state.copy(queuedWorkflows = if (names.size > 120) names - names.keys.first() else names)
+            }
+            refresh()
+        }
+    }
+
     fun dismissWorkflow() {
         openingWorkflow?.cancel()
         _uiState.update {
             it.copy(
                 workflows = it.workflows.copy(
                     selectedPath = null,
-                    editor = null,
+                    session = null,
                     isLoadingDetail = false,
                     detailError = null,
                 ),

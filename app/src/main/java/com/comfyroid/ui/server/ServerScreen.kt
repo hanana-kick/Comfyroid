@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,6 +40,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -47,7 +49,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -91,9 +92,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -111,6 +116,7 @@ import com.comfyroid.data.comfy.QueueEntry
 import com.comfyroid.data.comfy.WorkflowGraph
 import com.comfyroid.data.comfy.imageUrl
 import com.comfyroid.data.comfy.isImageFile
+import com.comfyroid.ui.home.ServerAvatar
 import com.comfyroid.ui.navigationBarsContentPadding
 import java.time.Instant
 import java.time.LocalDate
@@ -118,6 +124,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 private enum class ServerSection {
     Nodes,
@@ -140,7 +147,6 @@ fun ServerScreen(
     var section by rememberSaveable { mutableStateOf(ServerSection.Nodes) }
     val nodeState = rememberSaveableStateHolder()
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
-    var afterDiscard by remember { mutableStateOf<(() -> Unit)?>(null) }
     var viewer by remember(server) { mutableStateOf<ViewerSelection?>(null) }
 
     val transition = updateTransition(section, label = "Server section")
@@ -184,15 +190,12 @@ fun ServerScreen(
     }
 
     val selectedWorkflowPath = state.workflows.selectedPath
-    fun leaveWorkflow(action: () -> Unit) {
-        val editor = state.workflows.editor
-        if (editor?.saving == true) return
-        if (editor?.dirty == true) afterDiscard = action else action()
-    }
+    val session = state.workflows.session
+    val focus = LocalFocusManager.current
     fun navigateBack() {
         when {
             destination != ServerSection.Nodes -> section = ServerSection.Nodes
-            selectedWorkflowPath != null -> leaveWorkflow(viewModel::dismissWorkflow)
+            selectedWorkflowPath != null -> viewModel.dismissWorkflow()
             else -> onBack()
         }
     }
@@ -219,29 +222,14 @@ fun ServerScreen(
                     translationY = 16.dp.toPx() * expansion
                 },
                 onBack = ::navigateBack,
-                title = {
-                    Column {
-                        Text(
-                            text = server.name,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = server.baseUrl,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
+                title = { ServerTitle(server, state) },
+                onLive = if (selectedWorkflowPath == null) null else viewModel::dismissWorkflow,
                 error = state.error,
                 onRetry = viewModel::refresh,
             ) {
                 nodeState.SaveableStateProvider(ServerSection.Nodes) {
                     NodesContent(
                         state = state,
-                        onClearWorkflow = { leaveWorkflow(viewModel::dismissWorkflow) },
                         onRetryWorkflow = { selectedWorkflowPath?.let(viewModel::openWorkflow) },
                     )
                 }
@@ -273,13 +261,11 @@ fun ServerScreen(
                         WorkflowsContent(
                             state = state.workflows,
                             onOpen = { path ->
-                                if (path == selectedWorkflowPath && state.workflows.editor?.notice != R.string.workflow_conflict) {
-                                    section = ServerSection.Nodes
-                                } else leaveWorkflow {
+                                if (path != selectedWorkflowPath || state.workflows.detailError != null) {
                                     nodeState.removeState(ServerSection.Nodes)
                                     viewModel.openWorkflow(path)
-                                    section = ServerSection.Nodes
                                 }
+                                section = ServerSection.Nodes
                             },
                             onRetry = { viewModel.loadWorkflows(force = true) },
                         )
@@ -291,53 +277,67 @@ fun ServerScreen(
         }
 
         if (showNodes) {
-            HorizontalFloatingToolbar(
-                expanded = true,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
+            Column(
+                modifier = Modifier.align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(16.dp)
-                    .onPlaced { toolbar ->
-                        screenCoordinates?.let { screen ->
-                            toolbarBounds = screen.localBoundingBoxOf(toolbar, clipBounds = false)
-                        }
-                    }
-                    .graphicsLayer { alpha = (1f - expansion * 6f).coerceAtLeast(0f) },
-                colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                IconButton(onClick = { section = ServerSection.Workflows }) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_workflow),
-                        contentDescription = stringResource(R.string.workflows),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = { section = ServerSection.Results }) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_gallery),
-                        contentDescription = stringResource(R.string.results),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Box(
-                    modifier = Modifier.graphicsLayer {
-                        val scale = (1f - expansion * 6f).coerceAtLeast(0f)
-                        scaleX = scale
-                        scaleY = scale
-                    },
+                if (session != null && section == ServerSection.Nodes) RunFeedback(session)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    IconButton(onClick = { showQueueSheet = true }) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_queue),
-                            contentDescription = stringResource(R.string.queue),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    // Let longer counts grow inward, outside the icon button's circular clip.
-                    if (queueCount > 0) {
-                        Badge(Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp)) {
-                            Text(queueCount.toString())
+                    HorizontalFloatingToolbar(
+                        expanded = true,
+                        modifier = Modifier
+                            .onPlaced { toolbar ->
+                                screenCoordinates?.let { screen ->
+                                    toolbarBounds = screen.localBoundingBoxOf(toolbar, clipBounds = false)
+                                }
+                            }
+                            .graphicsLayer { alpha = (1f - expansion * 6f).coerceAtLeast(0f) },
+                        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                    ) {
+                        IconButton(onClick = { section = ServerSection.Workflows }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_workflow),
+                                contentDescription = stringResource(R.string.workflows),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
+                        IconButton(onClick = { section = ServerSection.Results }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_gallery),
+                                contentDescription = stringResource(R.string.results),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.graphicsLayer {
+                                val scale = (1f - expansion * 6f).coerceAtLeast(0f)
+                                scaleX = scale
+                                scaleY = scale
+                            },
+                        ) {
+                            IconButton(onClick = { showQueueSheet = true }) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_queue),
+                                    contentDescription = stringResource(R.string.queue),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            // Let longer counts grow inward, outside the icon button's circular clip.
+                            if (queueCount > 0) {
+                                Badge(Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp)) {
+                                    Text(queueCount.toString())
+                                }
+                            }
+                        }
+                    }
+                    RunButton(session, expansion = { expansion }) {
+                        focus.clearFocus()
+                        viewModel.runWorkflow()
                     }
                 }
             }
@@ -364,19 +364,104 @@ fun ServerScreen(
     if (showQueueSheet) {
         QueueSheet(state = state, onDismiss = { showQueueSheet = false })
     }
+}
 
-    afterDiscard?.let { proceed ->
+@Composable
+private fun ServerTitle(server: Server, state: ServerUiState) {
+    val running = state.queue?.running?.firstOrNull()
+    val promptId = running?.promptId ?: state.history.firstOrNull()?.promptId
+    val path = state.workflows.selectedPath ?: state.queuedWorkflows[promptId]
+    val subtitle = when {
+        path != null -> path.substringAfterLast('/').removeSuffix(".json")
+        promptId != null -> stringResource(if (running != null) R.string.running else R.string.latest_result) +
+            " · " + stringResource(R.string.prompt_id, promptId.take(8))
+        else -> null
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ServerAvatar(server, Modifier.size(38.dp))
+        Column {
+            Text(
+                text = server.name,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun RunButton(session: WorkflowRun?, expansion: () -> Float, onClick: () -> Unit) {
+    val available = session?.graph?.nodes?.isNotEmpty() == true
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        enabled = available && session?.submitting != true,
+        shape = MaterialTheme.shapes.large,
+        color = if (available) scheme.primary else scheme.surfaceContainerHigh,
+        contentColor = if (available) scheme.onPrimary else scheme.onSurface.copy(alpha = 0.38f),
+        shadowElevation = if (available) 4.dp else 1.dp,
+        modifier = Modifier.size(56.dp).graphicsLayer {
+            val scale = (1f - expansion() * 5f).coerceAtLeast(0f)
+            scaleX = scale
+            scaleY = scale
+            alpha = scale
+        },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (session?.submitting == true) {
+                LoadingIndicator(modifier = Modifier.size(32.dp), color = scheme.onPrimary)
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = stringResource(R.string.workflow_run),
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RunFeedback(session: WorkflowRun) {
+    val notice = session.notice ?: return
+    if (notice.message == R.string.workflow_queued) {
+        LaunchedEffect(notice) {
+            delay(2000)
+            session.clearNotice()
+        }
+        Surface(
+            modifier = Modifier.padding(bottom = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            color = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            shape = CircleShape,
+        ) {
+            Text(
+                text = stringResource(notice.message),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            )
+        }
+    } else {
         AlertDialog(
-            onDismissRequest = { afterDiscard = null },
-            title = { Text(stringResource(R.string.workflow_discard)) },
-            dismissButton = {
-                TextButton(onClick = { afterDiscard = null }) { Text(stringResource(R.string.cancel)) }
+            onDismissRequest = session::clearNotice,
+            title = { Text(stringResource(notice.message)) },
+            text = {
+                val detail = listOfNotNull(notice.nodeId?.let { "#$it" }, notice.detail.takeIf { it.isNotBlank() })
+                if (detail.isNotEmpty()) Text(detail.joinToString(" · "))
             },
             confirmButton = {
-                TextButton(onClick = {
-                    afterDiscard = null
-                    proceed()
-                }) { Text(stringResource(R.string.workflow_discard_action)) }
+                TextButton(onClick = session::clearNotice) { Text(stringResource(R.string.close)) }
             },
         )
     }
@@ -391,6 +476,7 @@ private fun ServerPage(
     error: String?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onLive: (() -> Unit)? = null,
     appearance: () -> Float = { 1f },
     loading: Boolean = false,
     content: @Composable () -> Unit,
@@ -412,7 +498,12 @@ private fun ServerPage(
             TopAppBar(
                 modifier = Modifier.sectionEntrance(appearance),
                 title = title,
-                actions = { ConnectionStatus(connection) },
+                actions = {
+                    if (onLive != null) {
+                        TextButton(onClick = onLive) { Text(stringResource(R.string.live)) }
+                    }
+                    ConnectionStatus(connection)
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -557,91 +648,37 @@ private fun QueueSheet(state: ServerUiState, onDismiss: () -> Unit) {
 @Composable
 private fun NodesContent(
     state: ServerUiState,
-    onClearWorkflow: () -> Unit,
     onRetryWorkflow: () -> Unit,
 ) {
     val workflows = state.workflows
     val workflowPath = workflows.selectedPath
     // Leave the initial connection to the app bar. There is no empty result until the first poll.
     if (workflowPath == null && state.queue == null) return
-    val editor = workflows.editor
-    val saved = editor?.notice == R.string.workflow_saved
-    LaunchedEffect(saved, editor) {
-        if (saved) {
-            kotlinx.coroutines.delay(2400)
-            editor?.clearSavedNotice()
-        }
-    }
+    val session = workflows.session
     val running = state.queue?.running?.firstOrNull()
     val latest = state.history.firstOrNull()
     val promptId = running?.promptId ?: latest?.promptId
 
     val graph = when {
-        workflowPath != null -> editor?.graph ?: WorkflowGraph()
+        workflowPath != null -> session?.graph ?: WorkflowGraph()
         running != null -> running.graph
         else -> latest?.graph ?: WorkflowGraph()
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = workflowPath?.substringAfterLast('/')?.removeSuffix(".json")
-                        ?: stringResource(if (running != null) R.string.running else R.string.latest_result),
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (saved) stringResource(R.string.workflow_saved) else workflowPath
-                        ?: promptId?.let { stringResource(R.string.prompt_id, it.take(8)) }
-                        ?: stringResource(R.string.nodes_empty_title),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (workflowPath != null) {
-                TextButton(onClick = onClearWorkflow, enabled = editor?.saving != true) {
-                    Text(stringResource(R.string.live))
-                }
-            }
-            if (editor?.dirty == true) {
-                FilledTonalButton(onClick = editor::save, enabled = !editor.saving) {
-                    Text(stringResource(R.string.save))
-                }
-            }
-        }
-        editor?.notice?.takeUnless { saved }?.let { message ->
-            Text(
-                stringResource(message),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
+    when {
+        workflowPath != null && workflows.isLoadingDetail -> LoadingState()
+        workflowPath != null && workflows.detailError != null -> ErrorCard(
+            message = workflows.detailError,
+            onRetry = onRetryWorkflow,
+        )
+        graph.nodes.isEmpty() -> if (state.error == null && !state.isLoading) {
+            EmptyMessage(
+                title = stringResource(R.string.nodes_empty_title),
+                body = stringResource(R.string.nodes_empty_body),
             )
         }
-
-        when {
-            workflowPath != null && workflows.isLoadingDetail -> LoadingState()
-            workflowPath != null && workflows.detailError != null -> ErrorCard(
-                message = workflows.detailError,
-                onRetry = onRetryWorkflow,
-            )
-            graph.nodes.isEmpty() -> if (state.error == null && !state.isLoading) {
-                EmptyMessage(
-                    title = stringResource(R.string.nodes_empty_title),
-                    body = stringResource(R.string.nodes_empty_body),
-                )
-            }
-            else -> key(workflowPath ?: promptId) {
-                NodeFlow(graph = graph, editor = editor, modifier = Modifier.fillMaxSize())
-            }
+        else -> key(workflowPath ?: promptId) {
+            NodeFlow(graph = graph, session = session, modifier = Modifier.fillMaxSize())
         }
     }
 }

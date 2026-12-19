@@ -31,36 +31,36 @@ import com.comfyroid.R
 import com.comfyroid.data.comfy.GraphNode
 
 @Composable
-internal fun NodeInputFields(node: GraphNode, editor: WorkflowEditor?) {
+internal fun NodeInputFields(node: GraphNode, session: WorkflowRun?) {
     val fields = node.inputs.withIndex().filter { it.value.linkedNodeId == null }
     if (fields.isEmpty() && !node.hasUnmappedWidgets) return
     val scheme = MaterialTheme.colorScheme
     val caption = MaterialTheme.typography.bodySmall
     HorizontalDivider(Modifier.padding(vertical = 4.dp))
-    if (editor != null && editor.ready(node) && (node.hasUnmappedWidgets ||
-            fields.any { it.value.isEditable && !editor.canEdit(node, it.value) })
+    if (session != null && session.ready(node) && (node.hasUnmappedWidgets ||
+            fields.any { it.value.isEditable && !session.canEdit(node, it.value) })
     ) {
         Text(stringResource(R.string.field_unmapped), style = caption, color = scheme.onSurfaceVariant)
     }
-    if (editor == null && fields.any { it.value.isEditable }) {
+    if (session == null && fields.any { it.value.isEditable }) {
         Text(stringResource(R.string.field_read_only), style = caption, color = scheme.onSurfaceVariant)
     }
     for ((index, input) in fields) {
-        if (editor == null || !editor.canEdit(node, input)) {
+        if (session == null || !session.canEdit(node, input)) {
             Column(Modifier.fillMaxWidth()) {
                 Text(input.name, style = caption, color = scheme.onSurfaceVariant)
                 Text(input.value ?: "—", style = MaterialTheme.typography.bodyMedium)
             }
             continue
         }
-        val spec = editor.spec(node, input)
-        val value = editor.value(node, index)
+        val spec = session.spec(node, input)
+        val value = session.value(node, index)
         val issue = if (value != input.value) input.issue(value, spec) else null
         val label = if (spec?.required == true) {
             input.name + " · " + stringResource(R.string.field_required)
         } else input.name
-        val enabled = !editor.saving && editor.ready(node)
-        val change: (String) -> Unit = { editor.change(node, index, it) }
+        val enabled = !session.submitting && session.ready(node)
+        val change: (String) -> Unit = { session.change(node, index, it) }
         when {
             input.kind == "BOOLEAN" -> Row(
                 modifier = Modifier.fillMaxWidth(),

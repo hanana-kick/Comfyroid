@@ -1,9 +1,11 @@
 <resources>
-    <string name="workflow_saved">서버에 저장했습니다.</string>
-    <string name="workflow_conflict">서버의 파일이 변경됐습니다. 워크플로우를 다시 열어 주세요.</string>
-    <string name="workflow_save_error">저장하지 못했습니다. 편집한 값은 유지됩니다.</string>
-    <string name="workflow_discard">저장하지 않은 변경사항을 버릴까요?</string>
-    <string name="workflow_discard_action">변경사항 버리기</string>
+    <string name="workflow_run">워크플로우 실행</string>
+    <string name="workflow_queued">큐에 추가했습니다.</string>
+    <string name="workflow_partial">일부 출력을 제외하고 큐에 추가했습니다. 표시된 노드를 확인하세요.</string>
+    <string name="workflow_rejected">이 워크플로우를 큐에 추가할 수 없습니다.</string>
+    <string name="workflow_prepare_error">실행을 준비하지 못했습니다. 서버 연결과 노드 설정을 확인하세요.</string>
+    <string name="workflow_unconfirmed">서버 응답을 받지 못했습니다. 다시 실행하기 전에 큐를 확인하세요.</string>
+    <string name="workflow_no_output">활성화된 출력 노드가 없어 단독으로 실행할 수 없습니다.</string>
     <string name="workflow_invalid">표시된 입력값을 확인하세요.</string>
     <string name="field_integer">정수를 입력하세요.</string>
     <string name="field_decimal">숫자를 입력하세요.</string>
@@ -12,8 +14,8 @@
     <string name="field_choice">목록에서 선택하세요.</string>
     <string name="field_required">필수</string>
     <string name="field_edit">편집 가능한 값</string>
-    <string name="field_changed">수정됨</string>
-    <string name="field_read_only">실행 중인 작업과 이력은 읽기 전용입니다. 저장된 워크플로우에서 값을 변경할 수 있습니다.</string>
+    <string name="field_changed">입력값 변경</string>
+    <string name="field_read_only">워크플로우를 선택하면 실행할 때 쓸 값을 입력할 수 있습니다.</string>
     <string name="field_unmapped">일부 입력은 저장된 값과 연결할 수 없습니다.</string>
     <string name="node_input_count">입력 %1$d</string>
     <string name="node_output_count">출력 %1$d</string>

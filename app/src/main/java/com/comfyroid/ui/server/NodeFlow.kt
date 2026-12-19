@@ -75,7 +75,7 @@ private val DarkWires = listOf(
 )
 
 @Composable
-fun NodeFlow(graph: WorkflowGraph, editor: WorkflowEditor?, modifier: Modifier = Modifier) {
+fun NodeFlow(graph: WorkflowGraph, session: WorkflowRun?, modifier: Modifier = Modifier) {
     val layout = remember(graph) { NodeFlowLayout(graph) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -128,8 +128,8 @@ fun NodeFlow(graph: WorkflowGraph, editor: WorkflowEditor?, modifier: Modifier =
         }
     }
 
-    LaunchedEffect(editor?.notice) {
-        if (editor?.notice == R.string.workflow_invalid) expand(editor.invalidNode(), jump = true)
+    LaunchedEffect(session?.notice) {
+        session?.notice?.nodeId?.substringBefore(':')?.takeIf { it in layout.index }?.let { expand(it, jump = true) }
     }
     val scheme = MaterialTheme.colorScheme
     LazyColumn(
@@ -148,12 +148,12 @@ fun NodeFlow(graph: WorkflowGraph, editor: WorkflowEditor?, modifier: Modifier =
     ) {
         itemsIndexed(layout.nodes, key = { _, node -> node.id }) { index, node ->
             val expanded = node.id == expandedId
-            if (editor != null && (expanded || node.hasUnmappedWidgets)) {
-                LaunchedEffect(editor, node.id) { editor.inspect(node) }
+            if (session != null && (expanded || node.hasUnmappedWidgets)) {
+                LaunchedEffect(session, node.id) { session.inspect(node) }
             }
             NodeFlowCard(
                 node = node,
-                editor = editor,
+                session = session,
                 layout = layout,
                 color = colors[index],
                 colors = colors,
@@ -169,7 +169,7 @@ fun NodeFlow(graph: WorkflowGraph, editor: WorkflowEditor?, modifier: Modifier =
 @Composable
 private fun NodeFlowCard(
     node: GraphNode,
-    editor: WorkflowEditor?,
+    session: WorkflowRun?,
     layout: NodeFlowLayout,
     color: Color,
     colors: List<Color>,
@@ -218,10 +218,10 @@ private fun NodeFlowCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (editor != null && node.inputs.any { if (editor.ready(node)) editor.canEdit(node, it) else it.isEditable }) {
+                if (session != null && node.inputs.any { if (session.ready(node)) session.canEdit(node, it) else it.isEditable }) {
                     Icon(
                         Icons.Filled.Edit, stringResource(R.string.field_edit),
-                        tint = if (editor.changed(node)) scheme.primary else scheme.outline,
+                        tint = if (session.changed(node)) scheme.primary else scheme.outline,
                         modifier = Modifier.padding(end = 8.dp).size(16.dp),
                     )
                 }
@@ -236,10 +236,10 @@ private fun NodeFlowCard(
                 if (node.title != null && node.title != node.classType) {
                     Text(node.classType, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 }
-                NodeDetails(node, editor, incoming, outgoing, layout, colors, onJump, onSocketPlaced)
+                NodeDetails(node, session, incoming, outgoing, layout, colors, onJump, onSocketPlaced)
             } else {
                 val preview = node.inputs.mapIndexedNotNull { i, input ->
-                    val value = editor?.value(node, i) ?: input.value
+                    val value = session?.value(node, i) ?: input.value
                     if (value.isNullOrBlank()) null else {
                         val summary = value.take(160).trim().replace('\n', ' ')
                         if (summary.length > 12) summary else "${input.name}  $summary"
@@ -262,7 +262,7 @@ private fun NodeFlowCard(
                     if (outgoing.isNotEmpty()) {
                         Text(stringResource(R.string.node_output_count, outgoing.size), style = style, color = scheme.onSurfaceVariant)
                     }
-                    if (editor?.changed(node) == true) {
+                    if (session?.changed(node) == true) {
                         Text(stringResource(R.string.field_changed), style = style, color = scheme.primary)
                     }
                 }
@@ -274,7 +274,7 @@ private fun NodeFlowCard(
 @Composable
 private fun NodeDetails(
     node: GraphNode,
-    editor: WorkflowEditor?,
+    session: WorkflowRun?,
     incoming: List<GraphLink>,
     outgoing: List<GraphLink>,
     layout: NodeFlowLayout,
@@ -329,7 +329,7 @@ private fun NodeDetails(
         Text(stringResource(R.string.node_inputs), style = MaterialTheme.typography.labelLarge)
         incoming.forEach { connection(it, true) }
     }
-    NodeInputFields(node, editor)
+    NodeInputFields(node, session)
     if (outgoing.isNotEmpty()) {
         Text(stringResource(R.string.node_outputs), style = MaterialTheme.typography.labelLarge)
         outgoing.forEach { connection(it, false) }

@@ -4,7 +4,6 @@ import android.net.Uri
 import com.comfyroid.data.Server
 import java.io.IOException
 import java.net.URLEncoder
-import java.util.ConcurrentModificationException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -17,7 +16,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -26,6 +27,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+
+internal data class QueueReceipt(val promptId: String, val failedNode: String?)
 
 class ComfyApi(
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -96,50 +99,68 @@ class ComfyApi(
         root.mapNotNull { it.stringOrNull() }.sorted()
     }
 
-    internal suspend fun inputSpecs(server: Server, classType: String): Map<String, NodeInputSpec> =
+    internal suspend fun nodeSchema(server: Server, classType: String): JsonObject =
         withContext(Dispatchers.IO) {
             require(classType.isNotBlank() && classType != "." && classType != "..")
             val url = server.baseUrl.toHttpUrl().newBuilder()
                 .addPathSegment("object_info")
                 .addPathSegment(classType)
                 .build()
-            val schema = json.parseToJsonElement(get(url.toString())).jsonObjectOrNull()?.get(classType)
-                as? JsonObject ?: throw IOException("Missing node input schema")
-            parseInputSpecs(schema)
+            val root = try {
+                json.parseToJsonElement(get(url.toString())) as? JsonObject
+            } catch (error: IOException) {
+                val status = error.message?.takeIf { it.startsWith("HTTP ") } ?: throw error
+                throw WorkflowPromptException("", "$classType · $status")
+            } ?: throw IOException("Unexpected node schema")
+            root[classType] as? JsonObject ?: JsonObject(emptyMap())
         }
 
     suspend fun workflowDocument(server: Server, path: String): WorkflowDocument =
         withContext(Dispatchers.IO) {
-            val root = readWorkflow(workflowUrl(server, path))
+            val root = json.parseToJsonElement(get(workflowUrl(server, path))).jsonObjectOrNull()
+                ?: throw IOException("Unexpected workflow response")
             WorkflowDocument(root.toWorkflowGraph(), root)
         }
 
-    suspend fun saveWorkflow(
+    // Submit a snapshot. The stored workflow is only ever fetched with GET.
+    internal suspend fun enqueue(
         server: Server,
-        path: String,
-        original: WorkflowDocument,
-        edits: Map<Pair<String, Int>, String>,
-    ): WorkflowDocument = withContext(Dispatchers.IO) {
-        val url = workflowUrl(server, path)
-        if (edits.isEmpty()) return@withContext original
-        val updated = original.edited(edits)
-        if (updated.json == original.json) return@withContext original
-        if (readWorkflow(url, checking = true) != original.json) throw ConcurrentModificationException()
-
-        val request = Request.Builder().url("$url?overwrite=true")
-            .post(updated.json.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-        workflowClient.newCall(request).execute().use { response ->
-            if (response.code == 409 || response.code == 412) throw ConcurrentModificationException()
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val body = response.body.string()
-            val receipt = runCatching { json.parseToJsonElement(body) }.getOrNull()
-            val savedPath = if (receipt is JsonObject) receipt["path"] else receipt
-            if (savedPath.stringOrNull()?.replace('\\', '/') != "workflows/$path") {
-                throw IOException("Unexpected workflow save response")
-            }
+        clientId: String,
+        prompt: JsonObject,
+        workflow: JsonObject,
+    ): QueueReceipt = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("client_id", clientId)
+            put("prompt", prompt)
+            put("extra_data", buildJsonObject {
+                put("extra_pnginfo", buildJsonObject { put("workflow", workflow) })
+            })
         }
-        updated
+        val request = Request.Builder()
+            .url("${server.baseUrl}/prompt")
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        // Retrying a POST after a lost response could enqueue the same job twice.
+        workflowClient.newCall(request).execute().use { response ->
+            val body = response.body.string()
+            val result = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+            val problem = (result?.get("node_errors") as? JsonObject)?.entries?.firstOrNull()
+            val nodeError = ((problem?.value as? JsonObject)?.get("errors") as? JsonArray)
+                ?.firstOrNull() as? JsonObject
+            val generalError = result?.get("error")
+            val error = nodeError ?: generalError as? JsonObject
+            val detail = listOfNotNull(error?.get("message").stringOrNull(), error?.get("details").stringOrNull())
+                .filter { it.isNotBlank() }.distinct().joinToString(" · ").take(300)
+            if (!response.isSuccessful || (generalError != null && generalError !is JsonNull)) {
+                throw WorkflowPromptException(
+                    problem?.key.orEmpty(),
+                    detail.ifBlank { generalError.stringOrNull()?.take(300) ?: "HTTP ${response.code}" },
+                )
+            }
+            val id = result?.get("prompt_id").stringOrNull()?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Missing queue receipt")
+            QueueReceipt(id, problem?.key)
+        }
     }
 
     private fun workflowUrl(server: Server, path: String): String {
@@ -150,16 +171,6 @@ class ComfyApi(
         ) { "Invalid workflow path" }
         val encoded = URLEncoder.encode("workflows/$path", Charsets.UTF_8.name()).replace("+", "%20")
         return server.baseUrl.trimEnd('/') + "/userdata/$encoded"
-    }
-
-    private fun readWorkflow(url: String, checking: Boolean = false): JsonObject {
-        val request = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
-        return workflowClient.newCall(request).execute().use { response ->
-            if (checking && response.code == 404) throw ConcurrentModificationException()
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            json.parseToJsonElement(response.body.string()).jsonObjectOrNull()
-                ?: throw IOException("Unexpected workflow response")
-        }
     }
 
     private fun parseEvent(text: String): ComfyEvent? {

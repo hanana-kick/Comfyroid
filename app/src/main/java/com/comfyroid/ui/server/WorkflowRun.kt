@@ -9,19 +9,28 @@ import com.comfyroid.data.Server
 import com.comfyroid.data.comfy.ComfyApi
 import com.comfyroid.data.comfy.GraphInput
 import com.comfyroid.data.comfy.GraphNode
+import com.comfyroid.data.comfy.NoWorkflowOutput
 import com.comfyroid.data.comfy.NodeInputSpec
 import com.comfyroid.data.comfy.WorkflowDocument
+import com.comfyroid.data.comfy.WorkflowPromptException
+import com.comfyroid.data.comfy.parseInputSpecs
 import com.comfyroid.data.comfy.resolveLegacyWidgets
+import com.comfyroid.data.comfy.toApiPrompt
+import java.io.IOException
 import java.math.BigDecimal
-import java.util.ConcurrentModificationException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 
-/** A draft belongs to one saved file. Queue polling cannot replace its input values. */
-class WorkflowEditor internal constructor(
+internal class RunNotice(val message: Int, val detail: String = "", val nodeId: String? = null)
+
+/** Overrides stay in this session. The source document is never replaced by a run. */
+class WorkflowRun internal constructor(
     private val server: Server,
-    private val path: String,
     private val api: ComfyApi,
     private val scope: CoroutineScope,
     initial: WorkflowDocument,
@@ -31,10 +40,10 @@ class WorkflowEditor internal constructor(
     private val changes = mutableStateMapOf<Pair<String, Int>, String>()
     private val specs = mutableStateMapOf<String, Map<String, NodeInputSpec>>()
     private val loading = mutableSetOf<String>()
-    val dirty get() = changes.isNotEmpty()
-    var saving by mutableStateOf(false)
+    private val schemas = ConcurrentHashMap<String, JsonObject>()
+    var submitting by mutableStateOf(false)
         private set
-    var notice by mutableStateOf<Int?>(null)
+    internal var notice by mutableStateOf<RunNotice?>(null)
         private set
 
     fun value(node: GraphNode, index: Int) = changes[node.id to index] ?: node.inputs[index].value.orEmpty()
@@ -48,11 +57,14 @@ class WorkflowEditor internal constructor(
     }
 
     fun change(node: GraphNode, index: Int, value: String) {
-        if (saving || !ready(node) || !canEdit(node, node.inputs[index])) return
+        if (submitting || !ready(node) || !canEdit(node, node.inputs[index])) return
         notice = null
         val key = node.id to index
         if (value == node.inputs[index].value) changes.remove(key) else changes[key] = value
     }
+
+    private suspend fun schema(type: String): JsonObject =
+        schemas[type] ?: api.nodeSchema(server, type).also { schemas[type] = it }
 
     fun inspect(node: GraphNode) {
         val type = node.classType
@@ -60,7 +72,7 @@ class WorkflowEditor internal constructor(
         if (ready(node) || !loading.add(type)) return
         scope.launch {
             val fields = try {
-                api.inputSpecs(server, type)
+                parseInputSpecs(schema(type))
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -79,32 +91,47 @@ class WorkflowEditor internal constructor(
         input.issue(value, spec(node, input)) != null
     }?.key?.first
 
-    fun clearSavedNotice() {
-        if (notice == R.string.workflow_saved) notice = null
+    fun clearNotice() {
+        notice = null
     }
 
-    fun save() {
-        if (!dirty || saving) return
-        if (invalidNode() != null) {
-            notice = R.string.workflow_invalid
+    internal fun submit(clientId: String, onQueued: (String) -> Unit) {
+        if (submitting || graph.nodes.isEmpty()) return
+        invalidNode()?.let {
+            notice = RunNotice(R.string.workflow_invalid, nodeId = it)
             return
         }
-        saving = true
+        submitting = true
         notice = null
+        val original = document
+        val overrides = changes.toMap()
         scope.launch {
+            var sent = false
             try {
-                val saved = api.saveWorkflow(server, path, document, changes.toMap())
-                document = specs.entries.fold(saved) { doc, (type, fields) -> doc.resolveLegacyWidgets(type, fields) }
-                changes.clear()
-                notice = R.string.workflow_saved
+                val (snapshot, prompt) = withContext(Dispatchers.Default) {
+                    val snapshot = original.edited(overrides)
+                    snapshot to snapshot.toApiPrompt(::schema)
+                }
+                sent = true
+                val receipt = api.enqueue(server, clientId, prompt, snapshot.json)
+                notice = if (receipt.failedNode == null) {
+                    RunNotice(R.string.workflow_queued)
+                } else {
+                    RunNotice(R.string.workflow_partial, nodeId = receipt.failedNode)
+                }
+                onQueued(receipt.promptId)
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: ConcurrentModificationException) {
-                notice = R.string.workflow_conflict
+            } catch (_: NoWorkflowOutput) {
+                notice = RunNotice(R.string.workflow_no_output)
+            } catch (error: WorkflowPromptException) {
+                notice = RunNotice(R.string.workflow_rejected, error.reason, error.nodeId.takeIf { it.isNotBlank() })
+            } catch (_: IOException) {
+                notice = RunNotice(if (sent) R.string.workflow_unconfirmed else R.string.workflow_prepare_error)
             } catch (_: Exception) {
-                notice = R.string.workflow_save_error
+                notice = RunNotice(R.string.workflow_prepare_error)
             } finally {
-                saving = false
+                submitting = false
             }
         }
     }
