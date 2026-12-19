@@ -6,8 +6,10 @@ data class GraphInput(
     val value: String? = null,
     val linkedNodeId: String? = null,
     val linkedSlot: Int? = null,
+    val widgetIndex: Int? = null,
+    val kind: String? = null,
 ) {
-    val isEditable: Boolean get() = linkedNodeId == null && value != null
+    val isEditable: Boolean get() = linkedNodeId == null && kind != null
 }
 
 data class GraphNode(
@@ -19,6 +21,7 @@ data class GraphNode(
     val width: Float? = null,
     val height: Float? = null,
     val title: String? = null,
+    val hasUnmappedWidgets: Boolean = false,
 )
 
 data class GraphLink(

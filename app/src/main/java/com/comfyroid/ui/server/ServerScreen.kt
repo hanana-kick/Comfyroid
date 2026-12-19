@@ -550,7 +550,7 @@ private fun NodesContent(
     val promptId = running?.promptId ?: latest?.promptId
 
     val graph = when {
-        workflowPath != null -> workflows.selectedGraph ?: WorkflowGraph()
+        workflowPath != null -> workflows.editor?.graph ?: WorkflowGraph()
         running != null -> running.graph
         else -> latest?.graph ?: WorkflowGraph()
     }

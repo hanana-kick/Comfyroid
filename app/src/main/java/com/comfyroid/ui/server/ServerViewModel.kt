@@ -17,13 +17,13 @@ import com.comfyroid.data.comfy.ComfyImage
 import com.comfyroid.data.comfy.HistoryEntry
 import com.comfyroid.data.comfy.ImageEdits
 import com.comfyroid.data.comfy.QueueSnapshot
-import com.comfyroid.data.comfy.WorkflowGraph
 import com.comfyroid.data.comfy.downloadImage
 import com.comfyroid.data.comfy.withImageEdit
 import com.comfyroid.data.comfy.writeImage
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -43,7 +43,7 @@ data class WorkflowsUiState(
     val error: String? = null,
     val items: List<String> = emptyList(),
     val selectedPath: String? = null,
-    val selectedGraph: WorkflowGraph? = null,
+    val editor: WorkflowEditor? = null,
     val isLoadingDetail: Boolean = false,
     val detailError: String? = null,
 )
@@ -246,25 +246,29 @@ class ServerViewModel(
         }
     }
 
+    private var openingWorkflow: Job? = null
+
     fun openWorkflow(path: String) {
+        openingWorkflow?.cancel()
         _uiState.update {
             it.copy(
                 workflows = it.workflows.copy(
                     selectedPath = path,
-                    selectedGraph = null,
+                    editor = null,
                     isLoadingDetail = true,
                     detailError = null,
                 ),
             )
         }
-        viewModelScope.launch {
+        openingWorkflow = viewModelScope.launch {
             try {
-                val graph = api.workflowGraph(server, path)
+                val document = api.workflowDocument(server, path)
+                val editor = WorkflowEditor(server, path, api, viewModelScope, document)
                 _uiState.update {
                     it.copy(
                         workflows = it.workflows.copy(
                             isLoadingDetail = false,
-                            selectedGraph = graph,
+                            editor = editor,
                         ),
                     )
                 }
@@ -284,11 +288,12 @@ class ServerViewModel(
     }
 
     fun dismissWorkflow() {
+        openingWorkflow?.cancel()
         _uiState.update {
             it.copy(
                 workflows = it.workflows.copy(
                     selectedPath = null,
-                    selectedGraph = null,
+                    editor = null,
                     isLoadingDetail = false,
                     detailError = null,
                 ),

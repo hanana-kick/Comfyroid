@@ -4,6 +4,7 @@ import android.net.Uri
 import com.comfyroid.data.Server
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.ConcurrentModificationException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -17,8 +18,11 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -33,6 +37,10 @@ class ComfyApi(
     private val webSocketClient = client.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+    private val workflowClient = client.newBuilder()
+        .followRedirects(false)
+        .retryOnConnectionFailure(false)
         .build()
 
     /**
@@ -88,15 +96,69 @@ class ComfyApi(
         root.mapNotNull { it.stringOrNull() }.sorted()
     }
 
-    suspend fun workflowGraph(server: Server, path: String): WorkflowGraph =
+    internal suspend fun inputSpecs(server: Server, classType: String): Map<String, NodeInputSpec> =
         withContext(Dispatchers.IO) {
-            // Paths from /userdata?dir=workflows are relative to the workflows directory.
-            val encodedPath = URLEncoder.encode("workflows/$path", Charsets.UTF_8.name())
-                .replace("+", "%20")
-            val root = json.parseToJsonElement(get("${server.baseUrl}/userdata/$encodedPath"))
-                .jsonObjectOrNull() ?: throw IOException("Unexpected workflow response")
-            root.toWorkflowGraph()
+            require(classType.isNotBlank() && classType != "." && classType != "..")
+            val url = server.baseUrl.toHttpUrl().newBuilder()
+                .addPathSegment("object_info")
+                .addPathSegment(classType)
+                .build()
+            parseInputSpecs(get(url.toString()), classType)
         }
+
+    suspend fun workflowDocument(server: Server, path: String): WorkflowDocument =
+        withContext(Dispatchers.IO) {
+            val root = readWorkflow(workflowUrl(server, path))
+            WorkflowDocument(root.toWorkflowGraph(), root)
+        }
+
+    suspend fun saveWorkflow(
+        server: Server,
+        path: String,
+        original: WorkflowDocument,
+        edits: Map<Pair<String, Int>, String>,
+    ): WorkflowDocument = withContext(Dispatchers.IO) {
+        val url = workflowUrl(server, path)
+        if (edits.isEmpty()) return@withContext original
+        val updated = original.edited(edits)
+        if (updated.json == original.json) return@withContext original
+        if (readWorkflow(url, checking = true) != original.json) throw ConcurrentModificationException()
+
+        val request = Request.Builder().url("$url?overwrite=true")
+            .post(updated.json.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        workflowClient.newCall(request).execute().use { response ->
+            if (response.code == 409 || response.code == 412) throw ConcurrentModificationException()
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            val body = response.body.string()
+            val receipt = runCatching { json.parseToJsonElement(body) }.getOrNull()
+            val savedPath = if (receipt is JsonObject) receipt["path"] else receipt
+            if (savedPath.stringOrNull()?.replace('\\', '/') != "workflows/$path") {
+                throw IOException("Unexpected workflow save response")
+            }
+        }
+        updated
+    }
+
+    private fun workflowUrl(server: Server, path: String): String {
+        // /userdata paths are relative to the workflows directory and sent as one encoded segment.
+        require('?' !in server.baseUrl && '#' !in server.baseUrl)
+        require(path.split('/').all { it.isNotBlank() && it != "." && it != ".." } &&
+            !Regex("""[\\:\p{Cntrl}]|%[0-9a-fA-F]{2}""").containsMatchIn(path)
+        ) { "Invalid workflow path" }
+        val encoded = URLEncoder.encode("workflows/$path", Charsets.UTF_8.name()).replace("+", "%20")
+        return server.baseUrl.trimEnd('/') + "/userdata/$encoded"
+    }
+
+    private fun readWorkflow(url: String, checking: Boolean = false): JsonObject {
+        val request = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
+        return workflowClient.newCall(request).execute().use { response ->
+            if (checking && response.code == 404) throw ConcurrentModificationException()
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            json.parseToJsonElement(response.body.string()).jsonObjectOrNull()
+                ?: throw IOException("Unexpected workflow response")
+        }
+    }
 
     private fun parseEvent(text: String): ComfyEvent? {
         val root = runCatching { json.parseToJsonElement(text) }.getOrNull() as? JsonObject
@@ -232,7 +294,7 @@ private fun JsonObject?.toPromptGraph(): WorkflowGraph {
                 }
 
                 value is JsonPrimitive && value !is JsonNull -> {
-                    inputs += GraphInput(name = name, value = value.content)
+                    inputs += GraphInput(name = name, value = value.content, kind = value.scalarKind())
                 }
 
                 else -> inputs += GraphInput(name = name)
@@ -269,6 +331,7 @@ private fun JsonObject.toWorkflowGraph(): WorkflowGraph {
         )
     }
 
+    val linksByTarget = linksById.values.associateBy { it.toNodeId to it.toSlot }
     val nodes = (this["nodes"] as? JsonArray).orEmpty().mapNotNull { element ->
         val node = element as? JsonObject ?: return@mapNotNull null
         val id = node["id"].stringOrNull() ?: return@mapNotNull null
@@ -276,25 +339,24 @@ private fun JsonObject.toWorkflowGraph(): WorkflowGraph {
         val position = node["pos"] as? JsonArray
         val size = node["size"] as? JsonArray
         val widgetValues = (node["widgets_values"] as? JsonArray).orEmpty()
-        var widgetIndex = 0
-
-        val inputs = (node["inputs"] as? JsonArray).orEmpty().mapNotNull { inputElement ->
-            val input = inputElement as? JsonObject ?: return@mapNotNull null
-            val name = input["name"].stringOrNull() ?: return@mapNotNull null
-            val link = input["link"].stringOrNull()?.let { linksById[it] }
-            val widgetValue = if (input["widget"] is JsonObject) {
-                widgetValues.getOrNull(widgetIndex++)?.let { value ->
-                    if (value is JsonArray) value.toString() else value.stringOrNull() ?: value.toString()
-                }
-            } else {
-                null
-            }
+        val sockets = (node["inputs"] as? JsonArray).orEmpty()
+        val indices = widgetIndices(classType, sockets, widgetValues)
+        val inputs = sockets.mapIndexedNotNull { slot, inputElement ->
+            val input = inputElement as? JsonObject ?: return@mapIndexedNotNull null
+            val name = input["name"].stringOrNull() ?: return@mapIndexedNotNull null
+            val type = input["type"].stringOrNull()
+            val link = input["link"].stringOrNull()?.let { linksById[it] } ?: linksByTarget[id to slot]
+            val connected = link != null || (input["link"] ?: JsonNull) !is JsonNull
+            val widgetIndex = indices[slot]
+            val value = widgetIndex?.let { widgetValues[it] }
             GraphInput(
                 name = name,
-                type = input["type"].stringOrNull(),
-                value = widgetValue,
+                type = type,
+                value = if (connected) null else value?.let { it.stringOrNull() ?: it.toString() },
                 linkedNodeId = link?.fromNodeId,
                 linkedSlot = link?.fromSlot,
+                widgetIndex = widgetIndex,
+                kind = if (connected) null else value.scalarKind(type),
             )
         }
 
@@ -307,6 +369,7 @@ private fun JsonObject.toWorkflowGraph(): WorkflowGraph {
             width = size?.getOrNull(0).floatOrNull(),
             height = size?.getOrNull(1).floatOrNull(),
             title = node["title"].stringOrNull()?.takeIf { it.isNotBlank() },
+            hasUnmappedWidgets = widgetValues.isNotEmpty() && indices.isEmpty(),
         )
     }
 

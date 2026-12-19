@@ -1,0 +1,20 @@
+<resources>
+    <string name="workflow_saved">Saved to server</string>
+    <string name="workflow_conflict">The server file changed. Reopen the workflow before editing again.</string>
+    <string name="workflow_save_error">Unable to save. Your edits are still here.</string>
+    <string name="workflow_discard">Discard unsaved edits?</string>
+    <string name="workflow_discard_action">Discard</string>
+    <string name="workflow_invalid">Check the highlighted input values.</string>
+    <string name="field_integer">Enter a whole number.</string>
+    <string name="field_decimal">Enter a number.</string>
+    <string name="field_min">Minimum %1$s</string>
+    <string name="field_max">Maximum %1$s</string>
+    <string name="field_choice">Select a listed option.</string>
+    <string name="field_required">Required</string>
+    <string name="field_edit">Editable values</string>
+    <string name="field_changed">Edited</string>
+    <string name="field_read_only">Running jobs and history are read-only. Edit a saved workflow to change its inputs.</string>
+    <string name="field_unmapped">Some inputs could not be matched to saved values.</string>
+    <string name="node_input_count">Inputs %1$d</string>
+    <string name="node_output_count">Outputs %1$d</string>
+</resources>
