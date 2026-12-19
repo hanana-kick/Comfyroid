@@ -45,7 +45,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -53,7 +52,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
@@ -87,8 +85,6 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
@@ -286,61 +282,53 @@ fun ServerScreen(
         }
 
         if (showNodes) {
-            Row(
+            HorizontalFloatingToolbar(
+                expanded = true,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HorizontalFloatingToolbar(
-                    expanded = true,
-                    modifier = Modifier
-                        .onPlaced { toolbar ->
-                            screenCoordinates?.let { screen ->
-                                toolbarBounds = screen.localBoundingBoxOf(toolbar, clipBounds = false)
-                            }
+                    .padding(16.dp)
+                    .onPlaced { toolbar ->
+                        screenCoordinates?.let { screen ->
+                            toolbarBounds = screen.localBoundingBoxOf(toolbar, clipBounds = false)
                         }
-                        .graphicsLayer { alpha = (1f - expansion * 6f).coerceAtLeast(0f) },
-                    colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-                ) {
-                    IconButton(onClick = { section = ServerSection.Workflows }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.List,
-                            contentDescription = stringResource(R.string.workflows),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
-                    IconButton(onClick = { section = ServerSection.Results }) {
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = stringResource(R.string.results),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    .graphicsLayer { alpha = (1f - expansion * 6f).coerceAtLeast(0f) },
+                colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+            ) {
+                IconButton(onClick = { section = ServerSection.Workflows }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.List,
+                        contentDescription = stringResource(R.string.workflows),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-
-                BadgedBox(
+                IconButton(onClick = { section = ServerSection.Results }) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = stringResource(R.string.results),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Box(
                     modifier = Modifier.graphicsLayer {
-                        val scale = (1f - expansion / 0.75f).coerceAtLeast(0f)
+                        val scale = (1f - expansion * 6f).coerceAtLeast(0f)
                         scaleX = scale
                         scaleY = scale
-                        // Scale the badge and the FAB's shadow together with the button.
-                        compositingStrategy = CompositingStrategy.Offscreen
-                        outsets = LayerOutsets(20.dp)
                     },
-                    badge = { if (queueCount > 0) Badge { Text(queueCount.toString()) } },
                 ) {
-                    FloatingActionButton(
-                        onClick = { showQueueSheet = true },
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ) {
+                    IconButton(onClick = { showQueueSheet = true }) {
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
                             contentDescription = stringResource(R.string.queue),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    // Let longer counts grow inward, outside the icon button's circular clip.
+                    if (queueCount > 0) {
+                        Badge(Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 1.dp)) {
+                            Text(queueCount.toString())
+                        }
                     }
                 }
             }
