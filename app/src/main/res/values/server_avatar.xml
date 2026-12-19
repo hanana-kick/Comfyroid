@@ -1,0 +1,10 @@
+<resources>
+    <string name="avatar_pick_photo">Choose photo</string>
+    <string name="avatar_default">Reset</string>
+    <string name="avatar_import_error">Could not save the thumbnail. Choose another photo or icon.</string>
+    <string name="avatar_home">Home</string>
+    <string name="avatar_server">Server</string>
+    <string name="avatar_cloud">Cloud</string>
+    <string name="avatar_private">Lock</string>
+    <string name="avatar_star">Star</string>
+</resources>

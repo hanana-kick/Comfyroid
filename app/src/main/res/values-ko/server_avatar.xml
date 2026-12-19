@@ -1,0 +1,10 @@
+<resources>
+    <string name="avatar_pick_photo">사진 선택</string>
+    <string name="avatar_default">기본값으로</string>
+    <string name="avatar_import_error">썸네일을 저장하지 못했습니다. 다른 사진이나 아이콘을 선택하세요.</string>
+    <string name="avatar_home">집</string>
+    <string name="avatar_server">서버</string>
+    <string name="avatar_cloud">클라우드</string>
+    <string name="avatar_private">자물쇠</string>
+    <string name="avatar_star">별</string>
+</resources>
