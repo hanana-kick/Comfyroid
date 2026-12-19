@@ -1,0 +1,1048 @@
+package com.comfyroid.ui.server
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.geometry.toRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil3.compose.AsyncImage
+import com.comfyroid.R
+import com.comfyroid.data.Server
+import com.comfyroid.data.comfy.HistoryEntry
+import com.comfyroid.data.comfy.QueueEntry
+import com.comfyroid.data.comfy.WorkflowGraph
+import com.comfyroid.data.comfy.imageUrl
+import com.comfyroid.ui.navigationBarsContentPadding
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+
+private enum class ServerSection {
+    Nodes,
+    Workflows,
+    Results,
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ServerScreen(
+    server: Server,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val viewModel: ServerViewModel = viewModel(factory = ServerViewModel.factory(server))
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var section by rememberSaveable { mutableStateOf(ServerSection.Nodes) }
+    val nodeState = rememberSaveableStateHolder()
+    var showQueueSheet by rememberSaveable { mutableStateOf(false) }
+    var inputsGraph by remember { mutableStateOf<WorkflowGraph?>(null) }
+
+    val motionScheme = MaterialTheme.motionScheme
+    val effectsSpec = motionScheme.defaultEffectsSpec<Float>()
+    val transition = updateTransition(section, label = "Server section")
+    val expansion by transition.animateFloat(
+        transitionSpec = {
+            if (targetState == ServerSection.Nodes) {
+                tween(240, delayMillis = 45, easing = FastOutSlowInEasing)
+            } else {
+                tween(280, easing = FastOutSlowInEasing)
+            }
+        },
+        label = "Toolbar expansion",
+    ) { if (it == ServerSection.Nodes) 0f else 1f }
+    val appearance by transition.animateFloat(
+        transitionSpec = {
+            if (targetState == ServerSection.Nodes) {
+                tween(130)
+            } else {
+                tween(215, delayMillis = 120, easing = FastOutSlowInEasing)
+            }
+        },
+        label = "Section content",
+    ) { if (it == ServerSection.Nodes) 0f else 1f }
+
+    // Keep the outgoing list (including its scroll position) until the toolbar has closed.
+    val destination = if (section == ServerSection.Nodes) transition.currentState else section
+    val showNodes = section == ServerSection.Nodes || transition.currentState == ServerSection.Nodes
+    var bodyCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var toolbarBounds by remember { mutableStateOf(Rect.Zero) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.observe()
+        }
+    }
+    LaunchedEffect(section) {
+        if (section == ServerSection.Workflows) viewModel.loadWorkflows()
+    }
+
+    val selectedWorkflowPath = state.workflows.selectedPath
+    fun navigateBack() {
+        when {
+            destination != ServerSection.Nodes -> section = ServerSection.Nodes
+            selectedWorkflowPath != null -> viewModel.dismissWorkflow()
+            else -> onBack()
+        }
+    }
+
+    BackHandler(enabled = destination != ServerSection.Nodes || selectedWorkflowPath != null) {
+        navigateBack()
+    }
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = server.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = server.baseUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = ::navigateBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.back),
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .padding(innerPadding)
+                .fillMaxSize(),
+        ) {
+            AnimatedContent(
+                targetState = state.error,
+                transitionSpec = {
+                    (fadeIn(effectsSpec) + expandVertically(motionScheme.defaultSpatialSpec<IntSize>())) togetherWith
+                        (fadeOut(effectsSpec) + shrinkVertically(motionScheme.defaultSpatialSpec<IntSize>()))
+                },
+                label = "error",
+            ) { error ->
+                if (error != null) {
+                    ErrorCard(message = error, onRetry = viewModel::refresh)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .onPlaced { bodyCoordinates = it },
+            ) {
+                if (showNodes) {
+                    nodeState.SaveableStateProvider(ServerSection.Nodes) {
+                        NodesContent(
+                            state = state,
+                            onShowInputs = { inputsGraph = it },
+                            onClearWorkflow = viewModel::dismissWorkflow,
+                            onRetryWorkflow = { selectedWorkflowPath?.let(viewModel::openWorkflow) },
+                        )
+                    }
+                }
+
+                if (destination != ServerSection.Nodes) {
+                    SectionReveal(
+                        toolbarBounds = { toolbarBounds },
+                        expansion = { expansion },
+                        appearance = { appearance },
+                        loading = when (destination) {
+                            ServerSection.Workflows -> !state.workflows.loaded
+                            ServerSection.Results -> state.isLoading
+                            ServerSection.Nodes -> false
+                        },
+                    ) {
+                        when (destination) {
+                            ServerSection.Workflows -> WorkflowsContent(
+                                state = state.workflows,
+                                onOpen = { path ->
+                                    if (path != selectedWorkflowPath) nodeState.removeState(ServerSection.Nodes)
+                                    viewModel.openWorkflow(path)
+                                    section = ServerSection.Nodes
+                                },
+                                onRetry = { viewModel.loadWorkflows(force = true) },
+                            )
+                            ServerSection.Results -> ResultsContent(state = state, server = server)
+                            ServerSection.Nodes -> Unit
+                        }
+                    }
+                }
+
+                val spacing = 12.dp
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(spacing),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showNodes) {
+                        HorizontalFloatingToolbar(
+                            expanded = true,
+                            modifier = Modifier
+                                .onPlaced { toolbar ->
+                                    bodyCoordinates?.let { body ->
+                                        toolbarBounds = body.localBoundingBoxOf(toolbar, clipBounds = false)
+                                    }
+                                }
+                                .graphicsLayer { alpha = (1f - expansion * 6f).coerceAtLeast(0f) },
+                            colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+                        ) {
+                            IconButton(onClick = { section = ServerSection.Workflows }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.List,
+                                    contentDescription = stringResource(R.string.workflows),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { section = ServerSection.Results }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Star,
+                                    contentDescription = stringResource(R.string.results),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    val queueCount = state.queue?.let { it.running.size + it.pending.size } ?: 0
+                    val layoutDirection = LocalLayoutDirection.current
+                    BadgedBox(
+                        modifier = Modifier.graphicsLayer {
+                            // Move to the position the button will occupy without the toolbar.
+                            if (showNodes) {
+                                val direction = if (layoutDirection == LayoutDirection.Ltr) -1 else 1
+                                val travel = (toolbarBounds.width + spacing.roundToPx()) / 2f
+                                translationX = direction * travel * expansion
+                                translationY = (toolbarBounds.height - size.height).coerceAtLeast(0f) / 2f * expansion
+                            }
+                        },
+                        badge = {
+                            if (queueCount > 0) {
+                                Badge { Text(queueCount.toString()) }
+                            }
+                        },
+                    ) {
+                        FloatingActionButton(
+                            onClick = { showQueueSheet = true },
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = stringResource(R.string.queue),
+                            )
+                        }
+                    }
+                }
+
+                if (transition.currentState != section) {
+                    // Neither the clipped list nor the controls behind it should accept a tap.
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                                }
+                            },
+                    )
+                }
+            }
+        }
+    }
+
+    if (showQueueSheet) {
+        QueueSheet(state = state, onDismiss = { showQueueSheet = false })
+    }
+
+    inputsGraph?.let { graph ->
+        InputsSheet(graph = graph, onDismiss = { inputsGraph = null })
+    }
+}
+
+@Composable
+private fun SectionReveal(
+    toolbarBounds: () -> Rect,
+    expansion: () -> Float,
+    appearance: () -> Float,
+    loading: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val toolbarColor = MaterialTheme.colorScheme.primaryContainer
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    // A late server response should enter with the same motion as cached content.
+    val dataAppearance by animateFloatAsState(
+        targetValue = if (loading) 0f else 1f,
+        animationSpec = tween(180),
+        label = "Loaded section",
+    )
+
+    // Keep the list at its final size and expand only the clip around it.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val path = Path()
+                onDrawWithContent {
+                    val fraction = expansion()
+                    if (fraction == 1f) {
+                        drawRect(surfaceColor)
+                        drawContent()
+                    } else {
+                        // Fade the nodes before the moving edge crosses the section heading.
+                        drawRect(surfaceColor, alpha = (fraction / 0.8f).coerceAtMost(1f))
+                        val start = toolbarBounds()
+                        val bounds = lerp(start, size.toRect(), fraction)
+                        val radius = CornerRadius(start.height / 2f * (1f - fraction))
+                        path.reset()
+                        path.addRoundRect(RoundRect(bounds, radius))
+                        clipPath(path) {
+                            drawRect(lerp(toolbarColor, surfaceColor, fraction * fraction))
+                            this@onDrawWithContent.drawContent()
+                        }
+                    }
+                }
+            }
+            .graphicsLayer {
+                alpha = if (loading) appearance() else minOf(appearance(), dataAppearance)
+                translationY = 24.dp.toPx() * (1f - alpha)
+            },
+    ) {
+        if (loading) LoadingState() else content()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun QueueSheet(state: ServerUiState, onDismiss: () -> Unit) {
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val queue = state.queue
+    val hasItems = queue != null && (queue.running.isNotEmpty() || queue.pending.isNotEmpty())
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (hasItems) Modifier.heightIn(max = 560.dp) else Modifier)
+                .padding(bottom = 24.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.queue),
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            when {
+                hasItems -> QueueContent(
+                    state = state,
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                )
+
+                queue != null -> Column(
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.queue_empty_title),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.queue_empty_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                state.error != null -> Text(
+                    text = state.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+
+                else -> Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LoadingIndicator()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NodesContent(
+    state: ServerUiState,
+    onShowInputs: (WorkflowGraph) -> Unit,
+    onClearWorkflow: () -> Unit,
+    onRetryWorkflow: () -> Unit,
+) {
+    val workflows = state.workflows
+    val workflowPath = workflows.selectedPath
+    val running = state.queue?.running?.firstOrNull()
+    val latest = state.history.firstOrNull()
+    val promptId = running?.promptId ?: latest?.promptId
+
+    val graph = when {
+        workflowPath != null -> workflows.selectedGraph ?: WorkflowGraph()
+        running != null -> running.graph
+        else -> latest?.graph ?: WorkflowGraph()
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = workflowPath?.substringAfterLast('/')?.removeSuffix(".json")
+                        ?: stringResource(if (running != null) R.string.running else R.string.latest_result),
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = workflowPath ?: promptId?.let { stringResource(R.string.prompt_id, it.take(8)) }
+                        ?: stringResource(R.string.nodes_empty_title),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(
+                            color = if (state.socketConnected) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            },
+                            shape = CircleShape,
+                        ),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = stringResource(
+                        if (state.socketConnected) R.string.live_socket else R.string.polling,
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            if (workflowPath != null) {
+                TextButton(onClick = onClearWorkflow) {
+                    Text(stringResource(R.string.live))
+                }
+            }
+            FilledTonalButton(
+                onClick = { onShowInputs(graph) },
+                enabled = graph.nodes.isNotEmpty(),
+            ) {
+                Text(stringResource(R.string.inputs))
+            }
+        }
+
+        when {
+            workflowPath != null && workflows.isLoadingDetail -> LoadingState()
+            workflowPath != null && workflows.detailError != null -> ErrorCard(
+                message = workflows.detailError,
+                onRetry = onRetryWorkflow,
+            )
+            graph.nodes.isEmpty() -> if (state.error == null && !state.isLoading) {
+                EmptyMessage(
+                    title = stringResource(R.string.nodes_empty_title),
+                    body = stringResource(R.string.nodes_empty_body),
+                )
+            }
+            else -> NodeFlow(graph = graph, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun WorkflowsContent(
+    state: WorkflowsUiState,
+    onOpen: (String) -> Unit,
+    onRetry: () -> Unit,
+) {
+    when {
+        state.isLoading && state.items.isEmpty() -> LoadingState()
+        state.error != null && state.items.isEmpty() -> ErrorCard(message = state.error, onRetry = onRetry)
+        state.loaded && state.items.isEmpty() -> EmptyMessage(
+            title = stringResource(R.string.workflows_empty_title),
+            body = stringResource(R.string.workflows_empty_body),
+        )
+        else -> LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = navigationBarsContentPadding(bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item {
+                Text(
+                    text = stringResource(R.string.workflows),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
+            items(state.items, key = { it }) { path ->
+                Card(
+                    onClick = { onOpen(path) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.List,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = path.substringAfterLast('/').removeSuffix(".json"),
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            path.substringBeforeLast('/', missingDelimiterValue = "")
+                                .takeIf { it.isNotEmpty() }
+                                ?.let { folder ->
+                                    Text(
+                                        text = folder,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun QueueContent(
+    state: ServerUiState,
+    contentPadding: PaddingValues = navigationBarsContentPadding(bottom = 96.dp),
+) {
+    val queue = state.queue
+    if (queue == null) {
+        if (state.error == null && !state.isLoading) {
+            EmptyMessage(
+                title = stringResource(R.string.queue_empty_title),
+                body = stringResource(R.string.queue_empty_body),
+            )
+        }
+        return
+    }
+    if (queue.running.isEmpty() && queue.pending.isEmpty()) {
+        EmptyMessage(
+            title = stringResource(R.string.queue_empty_title),
+            body = stringResource(R.string.queue_empty_body),
+        )
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (queue.running.isNotEmpty()) {
+            item { SectionHeader(stringResource(R.string.running_count, queue.running.size)) }
+            items(queue.running, key = { "running-${it.promptId}" }) { entry ->
+                RunningCard(
+                    entry = entry,
+                    progress = state.progress?.takeIf { it.promptId == entry.promptId },
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+        if (queue.pending.isNotEmpty()) {
+            item { SectionHeader(stringResource(R.string.pending_count, queue.pending.size)) }
+            itemsIndexed(queue.pending, key = { _, entry -> "pending-${entry.promptId}" }) { index, entry ->
+                PendingCard(position = index + 1, entry = entry, modifier = Modifier.animateItem())
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun RunningCard(
+    entry: QueueEntry,
+    progress: GenerationProgress?,
+    modifier: Modifier = Modifier,
+) {
+    ElevatedCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            QueueEntryHeader(entry)
+            if (progress != null && progress.max > 0) {
+                val fraction = (progress.value.toFloat() / progress.max).coerceIn(0f, 1f)
+                LinearWavyProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = progress.node?.let { stringResource(R.string.node_id_short, it) }.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "${progress.value} / ${progress.max}  ${(fraction * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingCard(position: Int, entry: QueueEntry, modifier: Modifier = Modifier) {
+    OutlinedCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = position.toString(),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.width(32.dp),
+            )
+            QueueEntryHeader(entry, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun QueueEntryHeader(entry: QueueEntry, modifier: Modifier = Modifier) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = entry.number?.let { stringResource(R.string.prompt_number, it) }
+                    ?: stringResource(R.string.queue),
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = stringResource(R.string.prompt_id, entry.promptId.take(8)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = pluralStringResource(R.plurals.nodes_count, entry.nodeCount, entry.nodeCount),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ResultsContent(state: ServerUiState, server: Server) {
+    var grouping by rememberSaveable { mutableStateOf(ResultGrouping.Date) }
+    var viewerEntry by remember { mutableStateOf<HistoryEntry?>(null) }
+    val unknown = stringResource(R.string.unknown)
+
+    if (state.history.isEmpty()) {
+        if (state.error == null && !state.isLoading) {
+            EmptyMessage(
+                title = stringResource(R.string.results_empty_title),
+                body = stringResource(R.string.results_empty_body),
+            )
+        }
+        return
+    }
+
+    val groups = remember(state.history, grouping, unknown) {
+        buildResultGroups(state.history, grouping, unknown)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = grouping == ResultGrouping.Date,
+                onClick = { grouping = ResultGrouping.Date },
+                label = { Text(stringResource(R.string.group_by_date)) },
+            )
+            FilterChip(
+                selected = grouping == ResultGrouping.Model,
+                onClick = { grouping = ResultGrouping.Model },
+                label = { Text(stringResource(R.string.group_by_model)) },
+            )
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 140.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = navigationBarsContentPadding(bottom = 96.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            groups.forEach { group ->
+                item(span = { GridItemSpan(maxLineSpan) }, key = "header-${group.key}") {
+                    Text(
+                        text = group.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                items(group.entries, key = { it.promptId }) { entry ->
+                    ResultTile(
+                        entry = entry,
+                        server = server,
+                        onClick = { viewerEntry = entry },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
+        }
+    }
+
+    viewerEntry?.let { entry ->
+        ResultViewer(entry = entry, server = server, onDismiss = { viewerEntry = null })
+    }
+}
+
+@Composable
+private fun ResultTile(
+    entry: HistoryEntry,
+    server: Server,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f),
+        ) {
+            val image = entry.images.firstOrNull()
+            if (image != null) {
+                AsyncImage(
+                    model = imageUrl(server, image),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Warning,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (entry.images.size > 1) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp),
+                ) {
+                    Text(
+                        text = "+${entry.images.size - 1}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private enum class ResultGrouping { Date, Model }
+
+private data class ResultGroup(
+    val key: String,
+    val title: String,
+    val entries: List<HistoryEntry>,
+)
+
+private fun buildResultGroups(
+    history: List<HistoryEntry>,
+    grouping: ResultGrouping,
+    unknown: String,
+): List<ResultGroup> = when (grouping) {
+    ResultGrouping.Date -> history
+        .groupBy { entry ->
+            entry.createdAt?.let {
+                Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()
+            }
+        }
+        .entries
+        .sortedByDescending { it.key ?: LocalDate.MIN }
+        .map { (date, entries) ->
+            ResultGroup(
+                key = date?.toString() ?: "unknown",
+                title = date?.format(
+                    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+                        .withLocale(Locale.getDefault()),
+                ) ?: unknown,
+                entries = entries,
+            )
+        }
+
+    ResultGrouping.Model -> history
+        .groupBy { it.graph.modelName ?: unknown }
+        .entries
+        .sortedBy { it.key.lowercase() }
+        .map { (model, entries) -> ResultGroup(key = model, title = model, entries = entries) }
+}
+
+@Composable
+private fun ErrorCard(message: String, onRetry: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.connection_error),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(onClick = onRetry) {
+                Text(stringResource(R.string.retry))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LoadingState() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        LoadingIndicator()
+    }
+}
+
+@Composable
+private fun EmptyMessage(title: String, body: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
