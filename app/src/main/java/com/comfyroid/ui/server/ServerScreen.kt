@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -258,15 +257,6 @@ fun ServerScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
-                    actions = {
-                        TextButton(onClick = { showQueueSheet = true }) {
-                            Text(stringResource(R.string.queue))
-                            if (queueCount > 0) {
-                                Spacer(Modifier.width(6.dp))
-                                Badge { Text(queueCount.toString()) }
-                            }
-                        }
-                    },
                     error = if (workflows) null else state.error,
                     onRetry = viewModel::refresh,
                     appearance = { appearance },
@@ -381,7 +371,6 @@ private fun ServerPage(
     error: String?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
-    actions: @Composable RowScope.() -> Unit = {},
     appearance: () -> Float = { 1f },
     loading: Boolean = false,
     content: @Composable () -> Unit,
@@ -411,7 +400,6 @@ private fun ServerPage(
                         )
                     }
                 },
-                actions = actions,
             )
         },
     ) { innerPadding ->
