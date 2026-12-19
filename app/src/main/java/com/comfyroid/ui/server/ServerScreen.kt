@@ -88,6 +88,8 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
@@ -203,6 +205,13 @@ fun ServerScreen(
     ) {
         if (showNodes) {
             ServerPage(
+                // Move the whole server page without shifting the toolbar's reveal origin.
+                modifier = Modifier.graphicsLayer {
+                    val scale = 1f - 0.035f * expansion
+                    scaleX = scale
+                    scaleY = scale
+                    translationY = 16.dp.toPx() * expansion
+                },
                 onBack = ::navigateBack,
                 title = {
                     Column {
@@ -285,18 +294,19 @@ fun ServerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.navigationBars)
-                    .graphicsLayer { alpha = (1f - expansion * 6f).coerceAtLeast(0f) }
                     .padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 HorizontalFloatingToolbar(
                     expanded = true,
-                    modifier = Modifier.onPlaced { toolbar ->
-                        screenCoordinates?.let { screen ->
-                            toolbarBounds = screen.localBoundingBoxOf(toolbar, clipBounds = false)
+                    modifier = Modifier
+                        .onPlaced { toolbar ->
+                            screenCoordinates?.let { screen ->
+                                toolbarBounds = screen.localBoundingBoxOf(toolbar, clipBounds = false)
+                            }
                         }
-                    },
+                        .graphicsLayer { alpha = (1f - expansion * 6f).coerceAtLeast(0f) },
                     colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
                 ) {
                     IconButton(onClick = { section = ServerSection.Workflows }) {
@@ -315,7 +325,17 @@ fun ServerScreen(
                     }
                 }
 
-                BadgedBox(badge = { if (queueCount > 0) Badge { Text(queueCount.toString()) } }) {
+                BadgedBox(
+                    modifier = Modifier.graphicsLayer {
+                        val scale = (1f - expansion / 0.75f).coerceAtLeast(0f)
+                        scaleX = scale
+                        scaleY = scale
+                        // Scale the badge and the FAB's shadow together with the button.
+                        compositingStrategy = CompositingStrategy.Offscreen
+                        outsets = LayerOutsets(20.dp)
+                    },
+                    badge = { if (queueCount > 0) Badge { Text(queueCount.toString()) } },
+                ) {
                     FloatingActionButton(
                         onClick = { showQueueSheet = true },
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -360,6 +380,7 @@ private fun ServerPage(
     title: @Composable () -> Unit,
     error: String?,
     onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
     appearance: () -> Float = { 1f },
     loading: Boolean = false,
@@ -375,7 +396,7 @@ private fun ServerPage(
     )
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0),
         topBar = {
