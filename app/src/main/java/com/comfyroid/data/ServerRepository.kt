@@ -20,7 +20,7 @@ private val thumbnailName = Regex("server-[a-f0-9-]{36}\\.png")
 internal fun Context.serverThumbnail(avatar: String?): File? =
     avatar?.takeIf(thumbnailName::matches)?.let { File(filesDir, it) }
 
-class ServerRepository(context: Context) {
+class ServerRepository(context: Context, private val workflows: AppWorkflowStore) {
 
     private val app = context.applicationContext
     private val dataStore = context.serverDataStore
@@ -41,8 +41,9 @@ class ServerRepository(context: Context) {
         }
     }
 
-    suspend fun delete(id: String) = update { servers ->
-        servers.filterNot { it.id == id }
+    suspend fun delete(id: String) {
+        update { servers -> servers.filterNot { it.id == id } }
+        workflows.removeAll(id)
     }
 
     private suspend fun update(transform: (List<Server>) -> List<Server>) {

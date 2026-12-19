@@ -16,21 +16,29 @@ import com.comfyroid.data.comfy.WorkflowPromptException
 import com.comfyroid.data.comfy.parseInputSpecs
 import com.comfyroid.data.comfy.resolveLegacyWidgets
 import com.comfyroid.data.comfy.toApiPrompt
+import com.comfyroid.data.comfy.toWorkflowGraph
 import java.io.IOException
 import java.math.BigDecimal
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 internal class RunNotice(val message: Int, val detail: String = "", val nodeId: String? = null)
 
 /** Overrides stay in this session. The source document is never replaced by a run. */
 class WorkflowRun internal constructor(
-    private val server: Server,
+    internal val server: Server,
     private val api: ComfyApi,
     private val scope: CoroutineScope,
     initial: WorkflowDocument,
@@ -41,6 +49,13 @@ class WorkflowRun internal constructor(
     private val specs = mutableStateMapOf<String, Map<String, NodeInputSpec>>()
     private val loading = mutableSetOf<String>()
     private val schemas = ConcurrentHashMap<String, JsonObject>()
+    internal var uploading by mutableStateOf(false)
+    internal var incompleteForm by mutableStateOf(false)
+        private set
+    private val groupNames = mutableMapOf<String, String>()
+    private val skipped = mutableSetOf<String>()
+    internal val formNodes get() = graph.nodes.filterNot { it.id in skipped }
+    internal fun groupName(node: GraphNode) = groupNames[node.classType] ?: node.title ?: node.classType
     var submitting by mutableStateOf(false)
         private set
     internal var notice by mutableStateOf<RunNotice?>(null)
@@ -53,7 +68,7 @@ class WorkflowRun internal constructor(
     fun canEdit(node: GraphNode, input: GraphInput): Boolean {
         if (!input.isEditable) return false
         val spec = spec(node, input)
-        return (input.kind != "COMBO" && spec?.kind != "COMBO") || !spec?.choices.isNullOrEmpty()
+        return spec?.upload != null || (input.kind != "COMBO" && spec?.kind != "COMBO") || !spec?.choices.isNullOrEmpty()
     }
 
     fun change(node: GraphNode, index: Int, value: String) {
@@ -65,6 +80,74 @@ class WorkflowRun internal constructor(
 
     private suspend fun schema(type: String): JsonObject =
         schemas[type] ?: api.nodeSchema(server, type).also { schemas[type] = it }
+
+    // Resolve every visible widget before showing the unified form. A subgraph's UUID
+    // is local to the file, so look through its input boundary for the actual widgets.
+    internal suspend fun prepareForm() = coroutineScope {
+        val definitions = ((document.json["definitions"] as? JsonObject)?.get("subgraphs") as? JsonArray)
+            .orEmpty().filterIsInstance<JsonObject>().associateBy { (it["id"] as? JsonPrimitive)?.content }
+        for (node in (document.json["nodes"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()) {
+            if ((node["mode"] as? JsonPrimitive)?.content in setOf("2", "4")) {
+                (node["id"] as? JsonPrimitive)?.content?.let(skipped::add)
+            }
+        }
+        val requests = Semaphore(4)
+        val targets = formNodes.filter { node -> node.hasUnmappedWidgets || node.inputs.any { it.isEditable } }
+        val registered = targets.map { it.classType }.distinct()
+        val ports = registered.mapNotNull { type ->
+            val def = definitions[type] ?: return@mapNotNull null
+            (def["name"] as? JsonPrimitive)?.content?.let { groupNames[type] = it }
+            val boundary = ((def["inputNode"] as? JsonObject)?.get("id") as? JsonPrimitive)?.content
+                ?: return@mapNotNull null
+            val bindings = def.toWorkflowGraph().nodes.flatMap { child ->
+                child.inputs.filter { it.linkedNodeId == boundary && it.linkedSlot != null }
+                    .map { it.linkedSlot to (child.classType to it.name) }
+            }
+            type to bindings
+        }.toMap()
+        val types = registered.filterNot { it in definitions } + ports.values.flatten().map { it.second.first }
+        val resolved = types.distinct().map { type ->
+            async {
+                val fields = try {
+                    requests.withPermit { parseInputSpecs(schema(type)) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                type to fields
+            }
+        }.awaitAll().toMap()
+        incompleteForm = resolved.values.any { it == null }
+        for (type in registered) {
+            val fields = resolved[type] ?: buildMap {
+                val inputs = targets.first { it.classType == type }.inputs
+                for ((index, binding) in ports[type].orEmpty()) {
+                    val input = inputs.getOrNull(index ?: continue) ?: continue
+                    val spec = resolved[binding.first]?.get(binding.second) ?: continue
+                    putIfAbsent(input.name, spec)
+                }
+            }
+            // Preserve choices added by uploads when retrying another class or subgraph port.
+            specs[type] = fields + specs[type].orEmpty()
+            document = document.resolveLegacyWidgets(type, specs.getValue(type))
+        }
+    }
+
+    internal fun retryForm() {
+        if (!incompleteForm || uploading || submitting) return
+        incompleteForm = false
+        scope.launch { prepareForm() }
+    }
+
+    internal fun useUpload(node: GraphNode, index: Int, path: String) {
+        val name = node.inputs[index].name
+        val fields = specs[node.classType] ?: return
+        val field = fields[name] ?: return
+        if (field.upload == null) return
+        specs[node.classType] = fields + (name to field.copy(choices = (listOf(path) + field.choices).distinct()))
+        change(node, index, path)
+    }
 
     fun inspect(node: GraphNode) {
         val type = node.classType
@@ -85,18 +168,22 @@ class WorkflowRun internal constructor(
         }
     }
 
-    fun invalidNode(): String? = changes.entries.firstOrNull { (key, value) ->
-        val node = graph.nodes.first { it.id == key.first }
-        val input = node.inputs[key.second]
-        input.issue(value, spec(node, input)) != null
-    }?.key?.first
+    private fun invalidNode(): String? = formNodes.firstOrNull { node ->
+        node.inputs.withIndex().any { (index, input) ->
+            val spec = spec(node, input)
+            val changed = changes[node.id to index]
+            if (!input.isEditable || (changed == null && spec?.upload == null)) return@any false
+            val value = changed ?: input.value.orEmpty()
+            (spec?.upload != null && value.isBlank()) || input.issue(value, spec) != null
+        }
+    }?.id
 
     fun clearNotice() {
         notice = null
     }
 
     internal fun submit(clientId: String, onQueued: () -> Unit) {
-        if (submitting || graph.nodes.isEmpty()) return
+        if (submitting || uploading || graph.nodes.isEmpty()) return
         invalidNode()?.let {
             notice = RunNotice(R.string.workflow_invalid, nodeId = it)
             return

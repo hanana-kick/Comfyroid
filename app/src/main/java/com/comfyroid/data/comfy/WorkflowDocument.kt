@@ -98,6 +98,9 @@ private fun valueSlots(classType: String, names: List<String?>, values: List<Jso
     if (classType in setOf("LoadImage", "LoadImageMask") &&
         "image" in names && values.last() == JsonPrimitive("image")
     ) return names.indices.toList()
+    if (classType == "LoadAudio" && names == listOf("audio") && values.last() == JsonPrimitive("")) {
+        return listOf(0)
+    }
     val seed = names.indices.singleOrNull {
         val name = names[it]?.substringAfterLast('.') ?: return@singleOrNull false
         (name == "seed" || name.endsWith("_seed") || (name == "value" && classType == "PrimitiveInt")) &&

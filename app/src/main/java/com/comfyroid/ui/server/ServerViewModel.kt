@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.comfyroid.ComfyroidApplication
+import com.comfyroid.data.AppWorkflow
+import com.comfyroid.data.AppWorkflowStore
 import com.comfyroid.data.Server
 import com.comfyroid.data.comfy.ComfyApi
 import com.comfyroid.data.comfy.ComfyEvent
@@ -45,6 +47,12 @@ data class WorkflowsUiState(
     val loaded: Boolean = false,
     val error: String? = null,
     val items: List<String> = emptyList(),
+    val copies: List<AppWorkflow> = emptyList(),
+    val appTab: Boolean = false,
+    val updatingCopies: Boolean = false,
+    val addingPath: String? = null,
+    val libraryError: Boolean = false,
+    val selectedAppId: String? = null,
     val selectedPath: String? = null,
     val session: WorkflowRun? = null,
     val isLoadingDetail: Boolean = false,
@@ -73,6 +81,7 @@ class ServerViewModel(
     private val api: ComfyApi,
     private val server: Server,
     private val imageEdits: ImageEdits,
+    private val library: AppWorkflowStore,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ServerUiState())
@@ -212,7 +221,58 @@ class ServerViewModel(
             }
         }.await()
 
+    fun showAppTab(enabled: Boolean) {
+        _uiState.update { it.copy(workflows = it.workflows.copy(appTab = enabled)) }
+    }
+
+    fun addWorkflow(path: String) = updateCopies(addingPath = path) {
+        library.add(server, path, api.workflowDocument(server, path))
+    }
+
+    fun renameWorkflow(id: String, name: String) = updateCopies {
+        library.rename(server, id, name)
+    }
+
+    fun removeWorkflow(id: String) = updateCopies {
+        library.remove(server, id)
+        if (_uiState.value.workflows.selectedAppId == id) dismissWorkflow()
+    }
+
+    fun refreshCopies() = updateCopies {}
+
+    private fun updateCopies(addingPath: String? = null, action: suspend () -> Unit) {
+        if (_uiState.value.workflows.updatingCopies) return
+        _uiState.update {
+            it.copy(workflows = it.workflows.copy(
+                updatingCopies = true, addingPath = addingPath, libraryError = false,
+            ))
+        }
+        viewModelScope.launch {
+            try {
+                action()
+                val copies = library.list(server)
+                _uiState.update {
+                    it.copy(workflows = it.workflows.copy(
+                        copies = copies,
+                        appTab = addingPath != null || it.workflows.appTab,
+                        updatingCopies = false,
+                        addingPath = null,
+                    ))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(workflows = it.workflows.copy(
+                        updatingCopies = false, addingPath = null, libraryError = true,
+                    ))
+                }
+            }
+        }
+    }
+
     fun loadWorkflows(force: Boolean = false) {
+        refreshCopies()
         val current = _uiState.value.workflows
         if (current.isLoading || (current.loaded && !force)) return
         viewModelScope.launch {
@@ -248,12 +308,13 @@ class ServerViewModel(
 
     private var openingWorkflow: Job? = null
 
-    fun openWorkflow(path: String) {
+    fun openWorkflow(path: String, appId: String? = null) {
         openingWorkflow?.cancel()
         _uiState.update {
             it.copy(
                 workflows = it.workflows.copy(
                     selectedPath = path,
+                    selectedAppId = appId,
                     session = null,
                     isLoadingDetail = true,
                     detailError = null,
@@ -262,9 +323,11 @@ class ServerViewModel(
         }
         openingWorkflow = viewModelScope.launch {
             try {
-                val document = api.workflowDocument(server, path)
+                val document = if (appId == null) api.workflowDocument(server, path) else library.read(server, appId)
                 ensureActive()
                 val session = WorkflowRun(server, api, viewModelScope, document)
+                if (appId != null) session.prepareForm()
+                ensureActive()
                 _uiState.update {
                     it.copy(
                         workflows = it.workflows.copy(
@@ -299,6 +362,7 @@ class ServerViewModel(
             it.copy(
                 workflows = it.workflows.copy(
                     selectedPath = null,
+                    selectedAppId = null,
                     session = null,
                     isLoadingDetail = false,
                     detailError = null,
@@ -340,7 +404,7 @@ class ServerViewModel(
         fun factory(server: Server): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[APPLICATION_KEY] as ComfyroidApplication
-                ServerViewModel(app.container.comfyApi, server, ImageEdits(app, server))
+                ServerViewModel(app.container.comfyApi, server, ImageEdits(app, server), app.container.workflows)
             }
         }
     }

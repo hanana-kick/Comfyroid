@@ -16,6 +16,7 @@ internal data class NodeInputSpec(
     val min: BigDecimal? = null,
     val max: BigDecimal? = null,
     val multiline: Boolean = false,
+    val upload: String? = null,
     val variants: Map<String, Map<String, NodeInputSpec>>? = null,
     val typedOptions: List<JsonPrimitive> = emptyList(),
 )
@@ -79,5 +80,8 @@ private fun JsonArray.toInputSpec(required: Boolean): NodeInputSpec? {
         min = property("min")?.contentOrNull?.toBigDecimalOrNull(),
         max = property("max")?.contentOrNull?.toBigDecimalOrNull(),
         multiline = property("multiline")?.booleanOrNull == true,
+        upload = listOf("audio", "image", "video").firstOrNull {
+            property("${it}_upload")?.booleanOrNull == true
+        },
     )
 }

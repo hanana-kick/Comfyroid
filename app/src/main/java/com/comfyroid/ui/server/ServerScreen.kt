@@ -207,6 +207,7 @@ fun ServerScreen(
 
     val openWorkflows = { section = ServerSection.Workflows }
     val selectedWorkflowPath = state.workflows.selectedPath
+    val selectedAppId = state.workflows.selectedAppId
     val session = state.workflows.session
     // Finish closing the list at its original toolbar position before making room for Play.
     val playable = session?.graph?.nodes?.isNotEmpty() == true
@@ -251,7 +252,10 @@ fun ServerScreen(
                     translationY = 16.dp.toPx() * expansion
                 },
                 onBack = ::navigateBack,
-                title = { ServerTitle(server, selectedWorkflowPath) },
+                title = {
+                    val copy = state.workflows.copies.find { it.id == selectedAppId }
+                    ServerTitle(server, copy?.name ?: selectedWorkflowPath?.substringAfterLast('/')?.removeSuffix(".json"))
+                },
                 error = state.error,
                 onRetry = viewModel::refresh,
             ) {
@@ -259,7 +263,7 @@ fun ServerScreen(
                     NodesContent(
                         workflows = state.workflows,
                         onSelectWorkflow = openWorkflows,
-                        onRetryWorkflow = { selectedWorkflowPath?.let(viewModel::openWorkflow) },
+                        onRetryWorkflow = { selectedWorkflowPath?.let { viewModel.openWorkflow(it, selectedAppId) } },
                     )
                 }
             }
@@ -284,15 +288,20 @@ fun ServerScreen(
                     error = if (workflows) null else state.error,
                     onRetry = viewModel::refresh,
                     appearance = { appearance },
-                    loading = if (workflows) !state.workflows.loaded else state.isLoading,
+                    loading = !workflows && state.isLoading,
                 ) {
                     if (workflows) {
-                        WorkflowsContent(
+                        WorkflowLibrary(
                             state = state.workflows,
-                            onOpen = { path ->
-                                if (path != selectedWorkflowPath || state.workflows.detailError != null) {
+                            onTab = viewModel::showAppTab,
+                            onAdd = viewModel::addWorkflow,
+                            onRemove = viewModel::removeWorkflow,
+                            onRename = viewModel::renameWorkflow,
+                            onRefreshCopies = viewModel::refreshCopies,
+                            onOpen = { path, appId ->
+                                if (path != selectedWorkflowPath || appId != selectedAppId || state.workflows.detailError != null) {
                                     nodeState.removeState(ServerSection.Nodes)
-                                    viewModel.openWorkflow(path)
+                                    viewModel.openWorkflow(path, appId)
                                 }
                                 section = ServerSection.Nodes
                             },
@@ -412,8 +421,7 @@ fun ServerScreen(
 }
 
 @Composable
-private fun ServerTitle(server: Server, selectedWorkflowPath: String?) {
-    val subtitle = selectedWorkflowPath?.substringAfterLast('/')?.removeSuffix(".json")
+private fun ServerTitle(server: Server, subtitle: String?) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ServerAvatar(server, Modifier.size(38.dp))
         Column {
@@ -442,7 +450,7 @@ private fun RunButton(session: WorkflowRun?, expansion: () -> Float, onClick: ()
     val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        enabled = session != null && !session.submitting,
+        enabled = session != null && !session.submitting && !session.uploading,
         shape = MaterialTheme.shapes.large,
         color = scheme.primary,
         contentColor = scheme.onPrimary,
@@ -694,8 +702,12 @@ private fun NodesContent(
             title = stringResource(R.string.nodes_empty_title),
             body = stringResource(R.string.nodes_empty_body),
         )
-        else -> key(workflowPath) {
-            NodeFlow(session = session, modifier = Modifier.fillMaxSize())
+        else -> key(workflowPath, workflows.selectedAppId) {
+            if (workflows.selectedAppId == null) {
+                NodeFlow(session = session, modifier = Modifier.fillMaxSize())
+            } else {
+                WorkflowForm(session)
+            }
         }
     }
 }
@@ -737,66 +749,6 @@ private fun WorkflowPrompt(onSelectWorkflow: () -> Unit) {
         Spacer(Modifier.height(20.dp))
         Button(onClick = onSelectWorkflow) {
             Text(stringResource(R.string.open_workflow_list))
-        }
-    }
-}
-
-@Composable
-private fun WorkflowsContent(
-    state: WorkflowsUiState,
-    onOpen: (String) -> Unit,
-    onRetry: () -> Unit,
-) {
-    when {
-        state.isLoading && state.items.isEmpty() -> LoadingState()
-        state.error != null && state.items.isEmpty() -> ErrorCard(message = state.error, onRetry = onRetry)
-        state.loaded && state.items.isEmpty() -> EmptyMessage(
-            title = stringResource(R.string.workflows_empty_title),
-            body = stringResource(R.string.workflows_empty_body),
-        )
-        else -> LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = navigationBarsContentPadding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(state.items, key = { it }) { path ->
-                Card(
-                    onClick = { onOpen(path) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_workflow),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = path.substringAfterLast('/').removeSuffix(".json"),
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            path.substringBeforeLast('/', missingDelimiterValue = "")
-                                .takeIf { it.isNotEmpty() }
-                                ?.let { folder ->
-                                    Text(
-                                        text = folder,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -1111,7 +1063,11 @@ private fun buildResultGroups(
 }
 
 @Composable
-private fun ErrorCard(message: String, onRetry: () -> Unit) {
+internal fun ErrorCard(
+    message: String,
+    onRetry: () -> Unit,
+    title: String = stringResource(R.string.connection_error),
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -1133,7 +1089,7 @@ private fun ErrorCard(message: String, onRetry: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.connection_error),
+                    text = title,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
@@ -1154,14 +1110,14 @@ private fun ErrorCard(message: String, onRetry: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun LoadingState() {
+internal fun LoadingState() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         LoadingIndicator()
     }
 }
 
 @Composable
-private fun EmptyMessage(title: String, body: String) {
+internal fun EmptyMessage(title: String, body: String) {
     Column(
         modifier = Modifier
             .fillMaxSize()

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,6 +57,7 @@ fun ServerEditorSheet(
     var avatar by rememberSaveable(initial?.id) { mutableStateOf(initial?.avatar) }
     var photo by rememberSaveable(initial?.id) { mutableStateOf<Uri?>(null) }
     var photoError by rememberSaveable { mutableStateOf(false) }
+    var confirmRemoval by rememberSaveable(initial?.id) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val canSave = !saving && name.isNotBlank() && url.isNotBlank()
     val context = LocalContext.current.applicationContext
@@ -99,6 +101,25 @@ fun ServerEditorSheet(
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        if (confirmRemoval && initial != null && onDelete != null) {
+            AlertDialog(
+                onDismissRequest = { confirmRemoval = false },
+                title = { Text(stringResource(R.string.library_remove_server, initial.name)) },
+                text = { Text(stringResource(R.string.library_remove_server_body)) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmRemoval = false
+                        close(onDelete)
+                    }) {
+                        Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmRemoval = false }) { Text(stringResource(R.string.cancel)) }
+                },
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -159,7 +180,7 @@ fun ServerEditorSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onDelete != null) {
-                    TextButton(enabled = !saving, onClick = { close(onDelete) }) {
+                    TextButton(enabled = !saving, onClick = { confirmRemoval = true }) {
                         Text(
                             text = stringResource(R.string.delete),
                             color = MaterialTheme.colorScheme.error,
