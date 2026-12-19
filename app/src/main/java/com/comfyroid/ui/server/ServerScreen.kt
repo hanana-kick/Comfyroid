@@ -30,12 +30,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -70,6 +71,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -140,7 +142,7 @@ fun ServerScreen(
     var section by rememberSaveable { mutableStateOf(ServerSection.Nodes) }
     val nodeState = rememberSaveableStateHolder()
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
-    var inputsGraph by remember { mutableStateOf<WorkflowGraph?>(null) }
+    var afterDiscard by remember { mutableStateOf<(() -> Unit)?>(null) }
     var viewer by remember(server) { mutableStateOf<ViewerSelection?>(null) }
 
     val transition = updateTransition(section, label = "Server section")
@@ -184,10 +186,15 @@ fun ServerScreen(
     }
 
     val selectedWorkflowPath = state.workflows.selectedPath
+    fun leaveWorkflow(action: () -> Unit) {
+        val editor = state.workflows.editor
+        if (editor?.saving == true) return
+        if (editor?.dirty == true) afterDiscard = action else action()
+    }
     fun navigateBack() {
         when {
             destination != ServerSection.Nodes -> section = ServerSection.Nodes
-            selectedWorkflowPath != null -> viewModel.dismissWorkflow()
+            selectedWorkflowPath != null -> leaveWorkflow(viewModel::dismissWorkflow)
             else -> onBack()
         }
     }
@@ -236,8 +243,7 @@ fun ServerScreen(
                 nodeState.SaveableStateProvider(ServerSection.Nodes) {
                     NodesContent(
                         state = state,
-                        onShowInputs = { inputsGraph = it },
-                        onClearWorkflow = viewModel::dismissWorkflow,
+                        onClearWorkflow = { leaveWorkflow(viewModel::dismissWorkflow) },
                         onRetryWorkflow = { selectedWorkflowPath?.let(viewModel::openWorkflow) },
                     )
                 }
@@ -269,9 +275,13 @@ fun ServerScreen(
                         WorkflowsContent(
                             state = state.workflows,
                             onOpen = { path ->
-                                if (path != selectedWorkflowPath) nodeState.removeState(ServerSection.Nodes)
-                                viewModel.openWorkflow(path)
-                                section = ServerSection.Nodes
+                                if (path == selectedWorkflowPath && state.workflows.editor?.notice != R.string.workflow_conflict) {
+                                    section = ServerSection.Nodes
+                                } else leaveWorkflow {
+                                    nodeState.removeState(ServerSection.Nodes)
+                                    viewModel.openWorkflow(path)
+                                    section = ServerSection.Nodes
+                                }
                             },
                             onRetry = { viewModel.loadWorkflows(force = true) },
                         )
@@ -357,8 +367,20 @@ fun ServerScreen(
         QueueSheet(state = state, onDismiss = { showQueueSheet = false })
     }
 
-    inputsGraph?.let { graph ->
-        InputsSheet(graph = graph, onDismiss = { inputsGraph = null })
+    afterDiscard?.let { proceed ->
+        AlertDialog(
+            onDismissRequest = { afterDiscard = null },
+            title = { Text(stringResource(R.string.workflow_discard)) },
+            dismissButton = {
+                TextButton(onClick = { afterDiscard = null }) { Text(stringResource(R.string.cancel)) }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    afterDiscard = null
+                    proceed()
+                }) { Text(stringResource(R.string.workflow_discard_action)) }
+            },
+        )
     }
 }
 
@@ -537,7 +559,6 @@ private fun QueueSheet(state: ServerUiState, onDismiss: () -> Unit) {
 @Composable
 private fun NodesContent(
     state: ServerUiState,
-    onShowInputs: (WorkflowGraph) -> Unit,
     onClearWorkflow: () -> Unit,
     onRetryWorkflow: () -> Unit,
 ) {
@@ -545,12 +566,20 @@ private fun NodesContent(
     val workflowPath = workflows.selectedPath
     // Leave the initial connection to the app bar. There is no empty result until the first poll.
     if (workflowPath == null && state.queue == null) return
+    val editor = workflows.editor
+    val saved = editor?.notice == R.string.workflow_saved
+    LaunchedEffect(saved, editor) {
+        if (saved) {
+            kotlinx.coroutines.delay(2400)
+            editor?.clearSavedNotice()
+        }
+    }
     val running = state.queue?.running?.firstOrNull()
     val latest = state.history.firstOrNull()
     val promptId = running?.promptId ?: latest?.promptId
 
     val graph = when {
-        workflowPath != null -> workflows.editor?.graph ?: WorkflowGraph()
+        workflowPath != null -> editor?.graph ?: WorkflowGraph()
         running != null -> running.graph
         else -> latest?.graph ?: WorkflowGraph()
     }
@@ -571,25 +600,33 @@ private fun NodesContent(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = workflowPath ?: promptId?.let { stringResource(R.string.prompt_id, it.take(8)) }
+                    text = if (saved) stringResource(R.string.workflow_saved) else workflowPath
+                        ?: promptId?.let { stringResource(R.string.prompt_id, it.take(8)) }
                         ?: stringResource(R.string.nodes_empty_title),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             if (workflowPath != null) {
-                TextButton(onClick = onClearWorkflow) {
+                TextButton(onClick = onClearWorkflow, enabled = editor?.saving != true) {
                     Text(stringResource(R.string.live))
                 }
             }
-            FilledTonalButton(
-                onClick = { onShowInputs(graph) },
-                enabled = graph.nodes.isNotEmpty(),
-            ) {
-                Text(stringResource(R.string.inputs))
+            if (editor?.dirty == true) {
+                FilledTonalButton(onClick = editor::save, enabled = !editor.saving) {
+                    Text(stringResource(R.string.save))
+                }
             }
+        }
+        editor?.notice?.takeUnless { saved }?.let { message ->
+            Text(
+                stringResource(message),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
 
         when {
@@ -604,7 +641,9 @@ private fun NodesContent(
                     body = stringResource(R.string.nodes_empty_body),
                 )
             }
-            else -> NodeFlow(graph = graph, modifier = Modifier.fillMaxSize())
+            else -> key(workflowPath ?: promptId) {
+                NodeFlow(graph = graph, editor = editor, modifier = Modifier.fillMaxSize())
+            }
         }
     }
 }
