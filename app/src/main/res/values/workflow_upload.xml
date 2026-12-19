@@ -1,0 +1,10 @@
+<resources>
+    <string name="workflow_upload_audio">Upload audio</string>
+    <string name="workflow_upload_image">Upload image</string>
+    <string name="workflow_upload_video">Upload video</string>
+    <string name="workflow_uploading">Uploading…</string>
+    <string name="workflow_upload_progress">Uploading · %1$d%%</string>
+    <string name="workflow_upload_too_large">The file exceeds the server’s upload limit.</string>
+    <string name="workflow_upload_error">Upload failed. Check the file and server connection, then try again.</string>
+    <string name="workflow_upload_no_picker">No file picker is available on this device.</string>
+</resources>
