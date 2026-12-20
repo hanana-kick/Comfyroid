@@ -63,6 +63,8 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
 import com.comfyroid.data.comfy.ComfyImage
+import com.comfyroid.data.comfy.AssetListing
+import com.comfyroid.data.comfy.AssetTab
 import com.comfyroid.data.comfy.AssetKind
 import com.comfyroid.data.comfy.extension
 import com.comfyroid.data.comfy.kind
@@ -936,14 +938,15 @@ private fun ResultsContent(
     viewModel: ServerViewModel,
     onOpen: (ViewerSelection) -> Unit,
 ) {
-    var imported by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(AssetTab.Generated) }
     var retry by remember { mutableStateOf(0) }
-    var files by remember(imported) { mutableStateOf<List<HistoryEntry>?>(null) }
-    var failure by remember(imported) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(imported, retry, state.assetRevision) {
+    var listing by remember(tab) { mutableStateOf<AssetListing?>(null) }
+    var failure by remember(tab) { mutableStateOf<Int?>(null) }
+    var pending by remember { mutableStateOf<AssetListing?>(null) }
+    LaunchedEffect(tab, retry, state.assetRevision) {
         failure = null
         try {
-            files = viewModel.assets(imported)
+            listing = viewModel.assets(tab)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: UnsupportedOperationException) {
@@ -952,11 +955,18 @@ private fun ResultsContent(
             failure = R.string.assets_failed
         }
     }
-    PrimaryTabRow(selectedTabIndex = if (imported) 1 else 0) {
-        Tab(!imported, { imported = false }, text = { Text(stringResource(R.string.assets_generated)) })
-        Tab(imported, { imported = true }, text = { Text(stringResource(R.string.assets_imported)) })
+    PrimaryTabRow(selectedTabIndex = tab.ordinal) {
+        AssetTab.entries.forEach { option ->
+            Tab(tab == option, { tab = option }, text = { Text(stringResource(option.title())) })
+        }
     }
-    AssetBrowser(server, files, imported, failure, { retry++ }) { file, source, pages ->
+    pending?.let { target ->
+        ClearAssetsDialog(target, server.name, { pending = null }) { viewModel.deleteAllAssets(target) }
+    }
+    val current = listing
+    val clear: (() -> Unit)? = if (current != null && current.files.isNotEmpty() &&
+        tab != AssetTab.Archive && failure == null) ({ pending = current }) else null
+    AssetBrowser(server, current?.files, tab, failure, { retry++ }, clear = clear) { file, source, pages ->
         onOpen(ViewerSelection(pages, file, source))
     }
 }
@@ -965,17 +975,18 @@ private fun ResultsContent(
 internal fun AssetBrowser(
     server: Server,
     files: List<HistoryEntry>?,
-    imported: Boolean,
+    tab: AssetTab,
     failure: Int?,
     retry: () -> Unit,
     selectedPath: String? = null,
+    clear: (() -> Unit)? = null,
     onOpen: (ComfyImage, ResultThumbnail, List<HistoryEntry>) -> Unit,
 ) {
-    var grouping by rememberSaveable(imported) { mutableStateOf(ResultGrouping.Date) }
+    var grouping by rememberSaveable(tab) { mutableStateOf(ResultGrouping.Date) }
     val unknown = stringResource(R.string.unknown)
     val types = AssetKind.entries.associateWith { stringResource(it.title()) }
-    var query by rememberSaveable(imported) { mutableStateOf("") }
-    var kind by rememberSaveable(imported) { mutableStateOf<AssetKind?>(null) }
+    var query by rememberSaveable(tab) { mutableStateOf("") }
+    var kind by rememberSaveable(tab) { mutableStateOf<AssetKind?>(null) }
     val results = remember(files, grouping, query, kind, types) {
         assetEntries(files.orEmpty(), grouping, query, kind, types)
     }
@@ -986,7 +997,7 @@ internal fun AssetBrowser(
         if (selectedPath == null) previewPages(groups.flatMap { it.entries }) else emptyList()
     }
     Column(Modifier.fillMaxSize()) {
-        AssetFilters(query, { query = it }, kind, { kind = it }, grouping, { grouping = it })
+        AssetFilters(query, { query = it }, kind, { kind = it }, grouping, { grouping = it }, clear)
         failure?.let { ErrorCard(stringResource(it), retry, stringResource(R.string.results)) }
         if (results.isEmpty()) {
             if (failure == null) {
@@ -996,14 +1007,22 @@ internal fun AssetBrowser(
                         Text(stringResource(R.string.asset_no_match))
                     }
                 } else EmptyMessage(
-                    stringResource(if (imported) R.string.imports_empty else R.string.results_empty_title),
-                    stringResource(if (imported) R.string.imports_help else R.string.results_empty_body),
+                    stringResource(when (tab) {
+                        AssetTab.Generated -> R.string.results_empty_title
+                        AssetTab.Imported -> R.string.imports_empty
+                        AssetTab.Archive -> R.string.archive_empty
+                    }),
+                    stringResource(when (tab) {
+                        AssetTab.Generated -> R.string.results_empty_body
+                        AssetTab.Imported -> R.string.imports_help
+                        AssetTab.Archive -> R.string.archive_help
+                    }),
                 )
             }
             return@Column
         }
 
-        key(imported, grouping, query, kind) {
+        key(tab, grouping, query, kind) {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 140.dp),
                 modifier = Modifier.fillMaxSize(),

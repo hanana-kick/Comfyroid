@@ -32,24 +32,39 @@ internal val fileLoaderInputs = listOf(
     "LoadVideo" to "file", "Load3D" to "model_file", "LoadText" to "file",
 )
 
+internal enum class AssetTab(val type: String) { Generated("output"), Imported("input"), Archive("archive") }
+
+internal data class AssetListing(
+    val tab: AssetTab,
+    val files: List<HistoryEntry>,
+    val snapshot: String? = null,
+    val canRemove: Boolean = true,
+)
+
 internal class AssetLibrary(
     private val client: OkHttpClient,
     private val schema: suspend (Server, String) -> JsonObject,
 ) {
-    suspend fun list(server: Server, imported: Boolean): List<HistoryEntry> = withContext(Dispatchers.IO) {
-        val type = if (imported) "input" else "output"
-        storage(server, type) ?: indexed(server, type) ?: if (imported) inputs(server) else throw UnsupportedOperationException()
+    suspend fun list(server: Server, tab: AssetTab): AssetListing = withContext(Dispatchers.IO) {
+        storage(server, tab)?.let { return@withContext it }
+        if (tab == AssetTab.Archive) throw UnsupportedOperationException()
+        val files = indexed(server, tab.type) ?: if (tab == AssetTab.Imported) inputs(server)
+            else throw UnsupportedOperationException()
+        AssetListing(tab, files)
     }
 
-    private fun storage(server: Server, type: String): List<HistoryEntry>? {
+    private fun storage(server: Server, tab: AssetTab): AssetListing? {
+        val type = tab.type
         val url = server.baseUrl.trimEnd('/') + "/comfyroid/assets?type=$type"
         return client.newCall(Request.Builder().url(url).build()).execute().use {
             if (it.code in listOf(404, 405)) return null
+            if (tab == AssetTab.Archive && it.code == 400) throw UnsupportedOperationException()
             if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
             val body = it.body.string()
             if (!body.trimStart().startsWith("{")) return null
-            val files = Json.parseToJsonElement(body).jsonObject["files"] as? JsonArray ?: return null
-            files.map { item ->
+            val response = Json.parseToJsonElement(body).jsonObject
+            val files = response["files"] as? JsonArray ?: return null
+            val entries = files.map { item ->
                 val row = item.jsonObject
                 val folder = row.getValue("subfolder").jsonPrimitive.content
                 val name = row.getValue("filename").jsonPrimitive.content
@@ -57,6 +72,8 @@ internal class AssetLibrary(
                 entry(path, type, row.getValue("modified").jsonPrimitive.long,
                     version = row.getValue("version").jsonPrimitive.content)
             }
+            AssetListing(tab, entries, response["snapshot"]?.jsonPrimitive?.contentOrNull,
+                response["can_remove"]?.jsonPrimitive?.booleanOrNull ?: true)
         }
     }
 

@@ -18,3 +18,11 @@ ComfyUI의 출력 및 입력 폴더에서 애셋을 조회하고 실제 파일�
 삭제 전 백업하세요. 워크플로우 참조, 별도 색인, 실행 캐시는 수정하지 않습니다. 입력 삭제는 환경 변수 `COMFYROID_DELETE_INPUTS=1`로 재시작한 경우에만 허용됩니다. 이전 버전의 이력 기반 변경 API는 제공하지 않습니다.
 
 이 폴더에서 `python3 -B -m unittest discover -s tests -v`로 테스트합니다.
+
+## 보관과 전체 삭제
+
+- 앱 미리보기의 보관 버튼으로 파일을 서버의 `comfyroid_archive/input` 또는 `comfyroid_archive/output` 아래로 옮깁니다. ComfyUI 기본 디렉터리 기준이며 원래 하위 경로를 유지합니다. 보관 탭에서 복원할 수 있습니다. 같은 이름이 있으면 덮어쓰지 않습니다. 원본과 보관 폴더는 같은 파일시스템에 두세요.
+- 보관 목록은 `GET /comfyroid/assets?type=archive`로 조회합니다. 파일은 `GET /comfyroid/archive`에 `type=archive`, `subfolder`, `filename`을 전달해 읽습니다. 이동은 `POST /comfyroid/transfer`에 `type`, `subfolder`, `filename`, `version`과 `"action":"archive"` 또는 `"action":"restore"`를 JSON으로 보냅니다.
+- 생성됨과 가져옴 탭의 더보기 메뉴에서 각각 전체 삭제할 수 있습니다. 필터와 무관하게 해당 목록의 모든 파일을 영구 삭제합니다. 보관 파일, 숨김 파일, 미지원 형식, 생성 이력은 유지됩니다. 가져온 파일의 보관과 삭제는 `COMFYROID_DELETE_INPUTS=1`이 필요합니다. 이 파일을 참조하는 워크플로우가 중단될 수 있습니다.
+- `POST /comfyroid/delete-all`에는 `{"type":"output","confirm":"delete-all","count":3,"snapshot":"..."}`처럼 입력 또는 출력 목록의 전체 개수와 최신 `snapshot`을 보냅니다. 목록이 달라지면 HTTP 409를 반환합니다. 처리 도중 파일 변경이나 디스크 오류가 발생하면 이미 삭제한 파일은 복구되지 않습니다.
+- 이 확장에는 자체 인증이 없습니다. 접속 가능한 사용자가 출력 전체를 삭제할 수 있으므로 신뢰하는 환경에서만 사용하세요.

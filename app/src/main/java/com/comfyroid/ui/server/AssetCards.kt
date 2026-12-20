@@ -28,7 +28,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 @Composable
 internal fun AssetFilters(
     query: String, search: (String) -> Unit, kind: AssetKind?, select: (AssetKind?) -> Unit,
-    grouping: ResultGrouping, group: (ResultGrouping) -> Unit,
+    grouping: ResultGrouping, group: (ResultGrouping) -> Unit, clear: (() -> Unit)?,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -65,6 +65,21 @@ internal fun AssetFilters(
                     DropdownMenuItem(text = { Text(stringResource(option.label)) },
                         trailingIcon = { if (grouping == option) Icon(Icons.Default.Check, null) },
                         onClick = { group(option); expanded = false })
+                }
+            }
+        }
+        if (clear != null) {
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                IconButton({ focus.clearFocus(); menu = true }) {
+                    Icon(Icons.Default.MoreVert, stringResource(R.string.asset_manage))
+                }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.asset_clear_all), color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { menu = false; clear() },
+                    )
                 }
             }
         }

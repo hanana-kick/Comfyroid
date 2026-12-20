@@ -1,6 +1,8 @@
 """Storage operations. No ComfyUI imports needed for tests."""
 
 from contextlib import contextmanager
+import hashlib
+import json
 import os
 from pathlib import PureWindowsPath
 import stat
@@ -45,12 +47,14 @@ def _is_link(info):
 
 
 @contextmanager
-def _output_folder(root, parts):
+def _output_folder(root, parts, create=False):
     if os.name == "nt":
         # Windows has no dir_fd support. Reject junctions as well as symlinks.
         path = root
         for part in ["", *parts]:
             path = os.path.join(path, part) if part else path
+            if create and part:
+                os.makedirs(path, exist_ok=True)
             if _is_link(os.lstat(path)):
                 raise ImageError(400, "Linked output directories are not allowed")
         yield path, None
@@ -61,6 +65,11 @@ def _output_folder(root, parts):
     fd = os.open(root, flags)
     try:
         for part in parts:
+            if create:
+                try:
+                    os.mkdir(part, dir_fd=fd)
+                except FileExistsError:
+                    pass
             child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
@@ -119,8 +128,8 @@ def list_assets(root):
     return sorted(result, key=lambda item: item["modified"], reverse=True)
 
 
-def manage_asset(root, body):
-    if not isinstance(body, dict) or body.get("type") not in ("input", "output"):
+def _asset_parts(body):
+    if not isinstance(body, dict) or body.get("type") not in ("input", "output", "archive"):
         raise ImageError(400, "Invalid asset type")
     name = body.get("filename")
     _check_component(name)
@@ -131,9 +140,17 @@ def manage_asset(root, body):
     parts = folder.split("/") if folder else []
     for part in parts:
         _check_component(part)
+    if body["type"] == "archive" and (not parts or parts[0] not in ("input", "output")):
+        raise ImageError(400, "Missing archive origin")
+    return parts, name
+
+
+def manage_asset(root, body):
+    parts, name = _asset_parts(body)
+    extension = os.path.splitext(name)[1].lower()
     if body.get("delete") is True and "new_name" not in body:
         destination = None
-    elif body["type"] == "output" and "delete" not in body:
+    elif body["type"] in ("output", "archive") and "delete" not in body:
         destination = body.get("new_name")
         _check_component(destination)
         if os.path.splitext(destination)[1].lower() != extension:
@@ -141,3 +158,87 @@ def manage_asset(root, body):
     else:
         raise ImageError(400, "Specify a single action")
     _modify_file(root, parts, name, destination, body.get("version"))
+
+
+def check_roots(roots):
+    # The archive must never fall inside a directory that can be cleared.
+    paths = [os.path.normcase(os.path.realpath(roots[k])) for k in ("input", "output", "archive")]
+    for i, path in enumerate(paths):
+        for other in paths[:i]:
+            try:
+                common = os.path.commonpath([path, other])
+            except ValueError:  # Different Windows drives
+                continue
+            if common in (path, other):
+                raise ImageError(409, "Asset directories must be separate")
+
+
+def asset_listing(root, kind):
+    files = list_assets(root)
+    if kind == "archive":
+        files = [f for f in files if f["subfolder"].split("/")[0] in ("input", "output")]
+        return {"files": files}
+    if kind not in ("input", "output"):
+        raise ImageError(400, "Invalid asset type")
+    items = sorted((f["subfolder"], f["filename"], f["version"]) for f in files)
+    snapshot = hashlib.sha256(json.dumps([kind, items]).encode()).hexdigest()
+    return {"files": files, "snapshot": snapshot}
+
+
+def delete_all(roots, body):
+    kind = body.get("type")
+    if kind not in ("input", "output") or body.get("confirm") != "delete-all":
+        raise ImageError(400, "Specify input or output and confirm deletion")
+    check_roots(roots)
+    root = roots[kind]
+    listing = asset_listing(root, kind)
+    files = listing["files"]
+    if (body.get("snapshot") != listing["snapshot"] or type(body.get("count")) is not int
+            or body["count"] != len(files) or not files):
+        raise ImageError(409, "Refresh the list and confirm again")
+    # Preflight all names before removing any. Each unlink also checks the file version.
+    targets = [dict(f, type=kind, delete=True) for f in files]
+    for target in targets:
+        _asset_parts(target)
+    for target in targets:
+        manage_asset(root, target)
+    return len(files)
+
+
+def transfer_asset(roots, body):
+    check_roots(roots)
+    parts, name = _asset_parts(body)
+    kind = body["type"]
+    if kind == "archive" and body.get("action") == "restore":
+        target, folders = parts[0], parts[1:]
+    elif kind in ("input", "output") and body.get("action") == "archive":
+        target, folders = "archive", [kind, *parts]
+    else:
+        raise ImageError(400, "Invalid transfer")
+    with _output_folder(roots[kind], parts) as (path, fd):
+        source = os.path.join(path, name)
+        info = os.stat(source, dir_fd=fd, follow_symlinks=False)
+        if _is_link(info) or not stat.S_ISREG(info.st_mode) or _version(info) != body.get("version"):
+            raise ImageError(409, "File changed since listing")
+        with _output_folder(roots[target], folders, create=True) as (dst, dst_fd):
+            destination = os.path.join(dst, name)
+            if os.name == "nt":
+                os.rename(source, destination)
+            else:
+                # No replacement, including when another process creates the destination.
+                os.link(source, destination, src_dir_fd=fd, dst_dir_fd=dst_fd, follow_symlinks=False)
+                try:
+                    os.unlink(source, dir_fd=fd)
+                except OSError:
+                    os.unlink(destination, dir_fd=dst_fd)
+                    raise
+    return dict(type=target, filename=name, subfolder="/".join(folders))
+
+
+def archive_path(root, query):
+    parts, name = _asset_parts(dict(query, type="archive"))
+    with _output_folder(root, parts) as (path, fd):
+        info = os.stat(os.path.join(path, name), dir_fd=fd, follow_symlinks=False)
+        if _is_link(info) or not stat.S_ISREG(info.st_mode):
+            raise ImageError(404, "Missing file")
+    return os.path.join(root, *parts, name)

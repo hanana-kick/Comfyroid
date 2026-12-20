@@ -73,7 +73,7 @@ import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private enum class EditAction { Edit, Delete }
+private enum class EditAction { Edit, Delete, Archive, Restore }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -87,6 +87,7 @@ internal fun PreviewActions(
     onEdited: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val archive = image.type == "archive"
     var action by remember(image) { mutableStateOf<EditAction?>(null) }
     var note by remember(entry.promptId, image) { mutableStateOf(viewModel.imageNote(image)) }
     val app = LocalContext.current.applicationContext
@@ -123,7 +124,14 @@ internal fun PreviewActions(
                     Icon(Icons.Filled.Info, stringResource(R.string.info))
                 }
                 IconButton(
-                    enabled = !downloading && image.type in listOf("output", "input"),
+                    enabled = !downloading,
+                    onClick = { action = if (archive) EditAction.Restore else EditAction.Archive },
+                ) {
+                    Icon(painterResource(if (archive) R.drawable.ic_unarchive else R.drawable.ic_archive),
+                        stringResource(if (archive) R.string.asset_restore else R.string.asset_archive))
+                }
+                IconButton(
+                    enabled = !downloading && image.type in listOf("output", "input", "archive"),
                     onClick = { action = EditAction.Delete },
                 ) {
                     Icon(Icons.Filled.Delete, stringResource(R.string.image_delete))
@@ -182,11 +190,13 @@ internal fun PreviewActions(
             initialNote = note,
             onDismiss = { action = null },
             onSubmit = { name, newNote ->
-                viewModel.editImage(entry, image, name, newNote)
-                note = newNote
-                if (name == null) {
-                    val message = R.string.image_deleted
-                    Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+                if (edit == EditAction.Archive || edit == EditAction.Restore) {
+                    viewModel.transferAsset(image)
+                    Toast.makeText(app, if (archive) R.string.asset_restored else R.string.asset_archived, Toast.LENGTH_SHORT).show()
+                } else {
+                    viewModel.editImage(entry, image, name, newNote)
+                    note = newNote
+                    if (name == null) Toast.makeText(app, R.string.image_deleted, Toast.LENGTH_LONG).show()
                 }
                 action = null
                 if (name != image.filename) onEdited(name)
@@ -204,22 +214,30 @@ private fun EditImageDialog(
     onSubmit: suspend (String?, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val deleting = action == EditAction.Delete
+    val label = when (action) {
+        EditAction.Delete -> R.string.image_delete
+        EditAction.Edit -> R.string.image_edit
+        EditAction.Archive -> R.string.asset_archive
+        EditAction.Restore -> R.string.asset_restore
+    }
     var input by remember { mutableStateOf(image.filename.substringBeforeLast('.')) }
     var note by remember { mutableStateOf(initialNote) }
     val suffix = "." + image.filename.substringAfterLast('.')
-    val name = if (deleting) null else input.trim() + suffix
+    val name = if (action != EditAction.Edit) null else input.trim() + suffix
     val invalid = name != null && !isValidImageName(name)
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Int?>(null) }
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(stringResource(if (deleting) R.string.image_delete else R.string.image_edit)) },
+        title = { Text(stringResource(label)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (deleting) {
+                if (action != EditAction.Edit) {
                     Text(stringResource(when {
+                        action == EditAction.Restore -> R.string.restore_message
+                        action == EditAction.Archive && image.type == "input" -> R.string.archive_input_message
+                        action == EditAction.Archive -> R.string.archive_message
                         image.type == "input" -> R.string.preview_input_message
                         else -> R.string.image_delete_message
                     }, image.filename))
@@ -276,8 +294,8 @@ private fun EditImageDialog(
             ) {
                 when {
                     busy -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    deleting -> Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
-                    else -> Text(stringResource(R.string.save))
+                    action == EditAction.Delete -> Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                    else -> Text(stringResource(if (action == EditAction.Edit) R.string.save else label))
                 }
             }
         },
@@ -309,7 +327,7 @@ private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, note: String, 
                 IconButton(onClick = onExternal) {
                     Icon(painterResource(R.drawable.ic_asset_open), stringResource(R.string.asset_external))
                 }
-                if (image.storageVersion != null && image.type == "output" && image.isImageFile()) {
+                if (image.storageVersion != null && image.type in listOf("output", "archive") && image.isImageFile()) {
                     IconButton(onClick = onEdit) {
                         Icon(Icons.Filled.Edit, stringResource(R.string.image_edit))
                     }

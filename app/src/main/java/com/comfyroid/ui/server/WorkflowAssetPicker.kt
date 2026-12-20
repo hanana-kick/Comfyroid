@@ -22,6 +22,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.window.DialogProperties
 import com.comfyroid.R
+import com.comfyroid.data.comfy.AssetTab
 import com.comfyroid.data.comfy.AssetKind
 import com.comfyroid.data.comfy.ComfyImage
 import com.comfyroid.data.comfy.kind
@@ -95,7 +96,7 @@ internal fun WorkflowAssetPicker(
             },
         ) { padding ->
             Box(Modifier.padding(padding).imePadding()) {
-                AssetBrowser(session.server, files, true, failure, { retry++ }, value.replace('\\', '/')) { file, _, _ ->
+                AssetBrowser(session.server, files, AssetTab.Imported, failure, { retry++ }, value.replace('\\', '/')) { file, _, _ ->
                     options[file.inputPath]?.let(select)
                 }
             }

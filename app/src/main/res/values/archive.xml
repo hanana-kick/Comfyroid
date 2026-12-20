@@ -1,0 +1,20 @@
+<resources>
+    <string name="assets_archive">Archived</string>
+    <string name="asset_archive">Archive</string>
+    <string name="asset_restore">Restore</string>
+    <string name="asset_archived">Moved to the archive.</string>
+    <string name="asset_restored">Restored to the original folder.</string>
+    <string name="archive_empty">No archived assets</string>
+    <string name="archive_help">Use Archive in the preview to move a file to separate server storage.</string>
+    <string name="archive_message">Move “%1$s” to the archive? Clearing generated files will leave it there.</string>
+    <string name="archive_input_message">Archive “%1$s”? Workflows that use this input may fail until it is restored.</string>
+    <string name="restore_message">Restore “%1$s” to its original server folder? Existing files will not be overwritten.</string>
+    <string name="asset_manage">Manage assets</string>
+    <string name="asset_clear_all">Delete all</string>
+    <string name="asset_clear_title">Delete all · %1$s</string>
+    <string name="asset_clear_warning">Permanently delete all %3$d assets in “%2$s” on %1$s, including files hidden by search or filters. The archive and generation history will be kept.</string>
+    <string name="asset_input_warning">Workflows that depend on these inputs may stop working.</string>
+    <string name="asset_clear_count">Type %1$d to confirm</string>
+    <string name="asset_clear_done">All assets in this tab were deleted.</string>
+    <string name="asset_clear_failed">Could not complete deletion. Check the refreshed list.</string>
+</resources>

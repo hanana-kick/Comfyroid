@@ -24,6 +24,23 @@ class AssetLibraryTest {
     }.build())
 
     @Test
+    fun archiveRequiresExtensionAndNeverFallsBackToInputs() = runBlocking {
+        val api = api {
+            assertEquals("/comfyroid/assets", it.url.encodedPath)
+            assertEquals("archive", it.url.queryParameter("type"))
+            404 to ""
+        }
+        assertTrue(runCatching { api.assets.list(server, AssetTab.Archive) }.exceptionOrNull() is UnsupportedOperationException)
+    }
+
+    @Test
+    fun preservesRemovalPolicyAndSnapshot() = runBlocking {
+        val listing = api { 200 to """{"files":[],"snapshot":"list1","can_remove":false}""" }
+            .assets.list(server, AssetTab.Imported)
+        assertEquals(AssetListing(AssetTab.Imported, emptyList(), "list1", false), listing)
+    }
+
+    @Test
     fun readsPagesWithFolderAndDateAndSkipsMissing() = runBlocking {
         val api = api { request ->
             if (request.url.encodedPath == "/comfyroid/assets") return@api 404 to ""
@@ -34,7 +51,7 @@ class AssetLibraryTest {
             }
             200 to """{"total":2,"assets":[$row]}"""
         }
-        val entry = api.assets.list(server, true).single()
+        val entry = api.assets.list(server, AssetTab.Imported).files.single()
         assertEquals(Instant.parse("2026-12-20T00:00:00Z").toEpochMilli(), entry.createdAt)
         assertEquals(ComfyImage("test.FLAC", "songs", "input", "song"), entry.images.single())
         assertEquals(AssetKind.Audio, entry.images.single().kind)
@@ -54,8 +71,8 @@ class AssetLibraryTest {
                 else -> 200 to "{}"
             }
         }
-        assertTrue(runCatching { api.assets.list(server, false) }.exceptionOrNull() is UnsupportedOperationException)
-        val entry = api.assets.list(server, true).single()
+        assertTrue(runCatching { api.assets.list(server, AssetTab.Generated).files }.exceptionOrNull() is UnsupportedOperationException)
+        val entry = api.assets.list(server, AssetTab.Imported).files.single()
         assertEquals(Instant.parse("2026-12-18T15:42:14Z").toEpochMilli(), entry.createdAt)
         assertEquals(ComfyImage("test.png", "a", "input"), entry.images.single())
     }
@@ -67,7 +84,7 @@ class AssetLibraryTest {
             assertEquals("output", request.url.queryParameter("type"))
             200 to """{"files":[{"filename":"a.png","subfolder":"dir","modified":123,"version":"v1"}]}"""
         }
-        val rows = assetEntries(api.assets.list(server, false), ResultGrouping.Date)
+        val rows = assetEntries(api.assets.list(server, AssetTab.Generated).files, ResultGrouping.Date)
         assertEquals(123L, rows.single().createdAt)
         assertEquals(ComfyImage("a.png", "dir", "output", storageVersion = "v1"), rows.single().images.single())
     }

@@ -1,0 +1,20 @@
+<resources>
+    <string name="assets_archive">보관</string>
+    <string name="asset_archive">보관</string>
+    <string name="asset_restore">원래 위치로 복원</string>
+    <string name="asset_archived">보관 폴더로 이동했습니다.</string>
+    <string name="asset_restored">원래 폴더에 복원했습니다.</string>
+    <string name="archive_empty">보관한 애셋이 없습니다</string>
+    <string name="archive_help">미리보기에서 보관 버튼을 눌러 서버의 별도 폴더로 옮길 수 있습니다.</string>
+    <string name="archive_message">‘%1$s’을 서버의 보관 폴더로 옮길까요? 생성됨 전체 삭제 시에도 보관됩니다.</string>
+    <string name="archive_input_message">‘%1$s’을 보관 폴더로 옮길까요? 복원할 때까지 이 파일을 사용하는 워크플로우가 실행되지 않을 수 있습니다.</string>
+    <string name="restore_message">‘%1$s’을 원래 서버 폴더로 복원할까요? 같은 이름의 파일은 덮어쓰지 않습니다.</string>
+    <string name="asset_manage">애셋 관리</string>
+    <string name="asset_clear_all">전체 삭제</string>
+    <string name="asset_clear_title">%1$s 전체 삭제</string>
+    <string name="asset_clear_warning">%1$s 서버의 ‘%2$s’ 애셋 %3$d개를 영구 삭제합니다. 검색이나 필터로 숨겨진 파일도 포함됩니다. 보관 폴더와 생성 이력은 유지됩니다.</string>
+    <string name="asset_input_warning">이 파일들이 필요한 워크플로우는 실행되지 않을 수 있습니다.</string>
+    <string name="asset_clear_count">확인하려면 %1$d 입력</string>
+    <string name="asset_clear_done">해당 탭의 애셋을 모두 삭제했습니다.</string>
+    <string name="asset_clear_failed">전체 삭제를 완료하지 못했습니다. 새로고침된 목록을 확인하세요.</string>
+</resources>

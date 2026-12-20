@@ -65,6 +65,40 @@ class ImageEdits(context: Context, private val server: Server) {
         editor.apply()
     }
 
+    internal suspend fun transfer(image: ComfyImage) = withContext(Dispatchers.IO) {
+        val body = buildJsonObject {
+            put("filename", image.filename)
+            put("subfolder", image.subfolder)
+            put("type", image.type)
+            put("version", image.storageVersion ?: throw UnsupportedOperationException())
+            put("action", if (image.type == "archive") "restore" else "archive")
+        }
+        val reply = Json.parseToJsonElement(post("/comfyroid/transfer", body)).jsonObject
+        if (reply["success"] != JsonPrimitive(true)) throw IOException("Transfer failed")
+        val file = reply.getValue("file").jsonObject
+        val target = image.copy(type = (file.getValue("type") as JsonPrimitive).content,
+            subfolder = (file.getValue("subfolder") as JsonPrimitive).content)
+        val note = note(image)
+        edits.edit().remove(noteKey(image)).putString(noteKey(target), note).apply()
+    }
+
+    internal suspend fun deleteAll(listing: AssetListing) = withContext(Dispatchers.IO) {
+        require(listing.tab != AssetTab.Archive && listing.canRemove && listing.files.isNotEmpty())
+        val body = buildJsonObject {
+            put("type", listing.tab.type)
+            put("count", listing.files.size)
+            put("snapshot", listing.snapshot ?: throw UnsupportedOperationException())
+            put("confirm", "delete-all")
+        }
+        val reply = Json.parseToJsonElement(post("/comfyroid/delete-all", body)).jsonObject
+        if (reply["success"] != JsonPrimitive(true) || reply["deleted"] != JsonPrimitive(listing.files.size)) {
+            throw IOException("Incomplete deletion")
+        }
+        val editor = edits.edit()
+        listing.files.forEach { editor.remove(noteKey(it.images.single())) }
+        editor.apply()
+    }
+
     suspend fun edit(image: ComfyImage, newName: String?) = withContext(Dispatchers.IO) {
         val version = image.storageVersion ?: throw UnsupportedOperationException()
         val body = buildJsonObject {

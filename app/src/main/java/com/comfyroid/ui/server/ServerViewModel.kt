@@ -16,6 +16,8 @@ import com.comfyroid.R
 import com.comfyroid.data.AppWorkflow
 import com.comfyroid.data.AppWorkflowStore
 import com.comfyroid.data.Server
+import com.comfyroid.data.comfy.AssetListing
+import com.comfyroid.data.comfy.AssetTab
 import com.comfyroid.data.comfy.ComfyApi
 import com.comfyroid.data.comfy.ComfyEvent
 import com.comfyroid.data.comfy.ComfyImage
@@ -170,7 +172,22 @@ class ServerViewModel(
         viewModelScope.launch { load() }
     }
 
-    internal suspend fun assets(imported: Boolean) = api.assets.list(server, imported)
+    internal suspend fun assets(tab: AssetTab) = api.assets.list(server, tab)
+
+    internal suspend fun transferAsset(image: ComfyImage) = mutateAssets { imageEdits.transfer(image) }
+
+    internal suspend fun deleteAllAssets(listing: AssetListing) = mutateAssets { imageEdits.deleteAll(listing) }
+
+    private suspend fun mutateAssets(action: suspend () -> Unit) = viewModelScope.async {
+        loadMutex.withLock {
+            try {
+                action()
+            } finally {
+                // A failed batch may have removed some files, or the list may be stale.
+                _uiState.update { it.copy(assetRevision = it.assetRevision + 1) }
+            }
+        }
+    }.await()
 
     // Keep an in-progress download alive when the user closes the viewer.
     fun download(context: Context, image: ComfyImage, document: Uri?, onSaved: (String?) -> Unit) {
@@ -194,14 +211,11 @@ class ServerViewModel(
     fun imageNote(image: ComfyImage): String = imageEdits.note(image)
 
     suspend fun editImage(entry: HistoryEntry, image: ComfyImage, newName: String?, note: String) =
-        viewModelScope.async {
-            loadMutex.withLock {
-                require(image in entry.images)
-                if (newName != image.filename) imageEdits.edit(image, newName)
-                imageEdits.updateNote(image, newName, note)
-                _uiState.update { it.copy(assetRevision = it.assetRevision + 1) }
-            }
-        }.await()
+        mutateAssets {
+            require(image in entry.images)
+            if (newName != image.filename) imageEdits.edit(image, newName)
+            imageEdits.updateNote(image, newName, note)
+        }
 
     internal var draft by mutableStateOf<FlowDraft?>(null)
         private set

@@ -3,57 +3,111 @@
 import asyncio
 import logging
 import os
+import threading
+from functools import wraps
 
 from aiohttp import web
 import folder_paths
 from server import PromptServer
 
-from .management import ImageError, list_assets, manage_asset
+from .management import (ImageError, archive_path, asset_listing, check_roots,
+                         delete_all, manage_asset, transfer_asset)
 
 NODE_CLASS_MAPPINGS = {}
 routes = PromptServer.instance.routes
-storage_lock = asyncio.Lock()
+storage_lock = threading.Lock()
 
 
-def storage_root(kind):
-    if kind == "input":
-        return folder_paths.get_input_directory()
-    if kind == "output":
-        return folder_paths.get_output_directory()
-    raise ImageError(400, "Invalid asset type")
+def storage_roots():
+    roots = {
+        "input": folder_paths.get_input_directory(),
+        "output": folder_paths.get_output_directory(),
+        "archive": os.path.join(folder_paths.base_path, "comfyroid_archive"),
+    }
+    check_roots(roots)
+    return roots
+
+
+def storage_operation(fn):
+    @wraps(fn)
+    async def handle(request):
+        if request.method == "POST":
+            if request.content_type != "application/json":
+                return web.json_response({"error": "Expected JSON"}, status=415)
+            try:
+                body = await request.json()
+            except ValueError:
+                return web.json_response({"error": "Invalid JSON"}, status=400)
+            if not isinstance(body, dict):
+                return web.json_response({"error": "Expected object"}, status=400)
+        else:
+            body = dict(request.query)
+
+        def run():
+            # Keep operations serialized even if the requesting client disconnects.
+            with storage_lock:
+                roots = storage_roots()
+                kind = body.get("type")
+                if kind not in ("input", "output", "archive"):
+                    raise ImageError(400, "Invalid asset type")
+                if kind == "archive" or body.get("action") == "archive":
+                    os.makedirs(roots["archive"], exist_ok=True)
+                if request.method == "POST" and kind == "input" and not inputs_enabled():
+                    raise ImageError(403, "Input deletion disabled")
+                return fn(roots, body)
+
+        try:
+            return await asyncio.to_thread(run)
+        except ImageError as exc:
+            return web.json_response({"error": str(exc)}, status=exc.status)
+        except FileExistsError:
+            return web.json_response({"error": "Destination already exists"}, status=409)
+        except FileNotFoundError:
+            return web.json_response({"error": "Asset not found"}, status=404)
+        except OSError:
+            logging.exception("Comfyroid storage operation failed")
+            return web.json_response({"error": "Storage error"}, status=500)
+    return handle
+
+
+def inputs_enabled():
+    return os.getenv("COMFYROID_DELETE_INPUTS") == "1"
 
 
 @routes.get("/comfyroid/assets")
-async def assets(request):
-    try:
-        root = storage_root(request.query.get("type"))
-        return web.json_response({"files": await asyncio.to_thread(list_assets, root)})
-    except ImageError as exc:
-        return web.json_response({"error": str(exc)}, status=exc.status)
+@storage_operation
+def assets(roots, query):
+    kind = query["type"]
+    result = asset_listing(roots[kind], kind)
+    result["can_remove"] = kind != "input" or inputs_enabled()
+    return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+
+@routes.get("/comfyroid/archive")
+@storage_operation
+def archived_file(roots, query):
+    if query["type"] != "archive":
+        raise ImageError(400, "Expected archived file")
+    return web.FileResponse(archive_path(roots["archive"], query), headers={
+        "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    })
 
 
 @routes.post("/comfyroid/asset")
-async def change_asset(request):
-    if request.content_type != "application/json":
-        return web.json_response({"error": "Expected JSON"}, status=415)
-    try:
-        body = await request.json()
-        if not isinstance(body, dict):
-            raise ImageError(400, "Expected object")
-        root = storage_root(body.get("type"))
-        if body["type"] == "input" and os.getenv("COMFYROID_DELETE_INPUTS") != "1":
-            raise ImageError(403, "Input deletion disabled")
-        async with storage_lock:
-            await asyncio.to_thread(manage_asset, root, body)
-    except ValueError:
-        return web.json_response({"error": "Invalid JSON"}, status=400)
-    except ImageError as exc:
-        return web.json_response({"error": str(exc)}, status=exc.status)
-    except FileExistsError:
-        return web.json_response({"error": "Destination already exists"}, status=409)
-    except FileNotFoundError:
-        return web.json_response({"error": "Asset not found"}, status=404)
-    except OSError:
-        logging.exception("Comfyroid storage operation failed")
-        return web.json_response({"error": "Storage error"}, status=500)
+@storage_operation
+def change_asset(roots, body):
+    manage_asset(roots[body["type"]], body)
     return web.json_response({"success": True})
+
+
+@routes.post("/comfyroid/transfer")
+@storage_operation
+def transfer(roots, body):
+    return web.json_response({"success": True, "file": transfer_asset(roots, body)})
+
+
+@routes.post("/comfyroid/delete-all")
+@storage_operation
+def clear_assets(roots, body):
+    return web.json_response({"success": True, "deleted": delete_all(roots, body)})

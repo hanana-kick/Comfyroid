@@ -470,7 +470,7 @@ internal fun JsonObject.toWorkflowGraph(): WorkflowGraph {
 
 fun imageUrl(server: Server, image: ComfyImage): String =
     if (image.assetId != null) "${server.baseUrl}/api/assets/${Uri.encode(image.assetId)}/content"
-    else Uri.parse("${server.baseUrl}/view")
+    else Uri.parse(server.baseUrl + if (image.type == "archive") "/comfyroid/archive" else "/view")
         .buildUpon()
         .appendQueryParameter("filename", image.filename)
         .appendQueryParameter("subfolder", image.subfolder)
