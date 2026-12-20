@@ -112,7 +112,9 @@ class WorkflowFormTest {
                 {"name":"abc","type":"STRING","widget":{},"link":1},
                 {"name":"language","type":"COMBO","widget":{}}
               ],"widgets_values":["","auto"]},
-              {"id":30,"type":"Muted","mode":2}
+              {"id":30,"type":"Muted","mode":2},
+              {"id":31,"type":"Note","widgets_values":["instructions"]},
+              {"id":32,"type":"MarkdownNote","widgets_values":["# title"]}
             ],"links":[[1,10,0,20,0]],"definitions":{"subgraphs":[{
               "id":"metadata","name":"Song","inputNode":{"id":-10},
               "nodes":[{"id":101,"type":"PrimitiveStringMultiline",

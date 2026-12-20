@@ -23,7 +23,7 @@ internal class WorkflowPromptException(val nodeId: String, val reason: String) :
 
 private const val MUTED = 2
 private const val BYPASSED = 4
-private val virtualNodes = setOf("Reroute", "PrimitiveNode", "Note", "MarkdownNote")
+internal val virtualNodes = setOf("Reroute", "PrimitiveNode", "Note", "MarkdownNote")
 
 // A workflow contains editor state as well as executable nodes. Only send dependencies
 // of enabled outputs, using the server's definition of each class to identify inputs.

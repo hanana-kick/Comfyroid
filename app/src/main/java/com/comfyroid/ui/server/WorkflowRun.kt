@@ -18,6 +18,7 @@ import com.comfyroid.data.comfy.parseInputSpecs
 import com.comfyroid.data.comfy.resolveLegacyWidgets
 import com.comfyroid.data.comfy.toApiPrompt
 import com.comfyroid.data.comfy.toWorkflowGraph
+import com.comfyroid.data.comfy.virtualNodes
 import java.io.IOException
 import java.math.BigDecimal
 import java.util.concurrent.ConcurrentHashMap
@@ -58,7 +59,7 @@ class WorkflowRun internal constructor(
         private set
     private val groupNames = mutableMapOf<String, String>()
     private val skipped = mutableSetOf<String>()
-    internal val formNodes get() = graph.nodes.filterNot { it.id in skipped }
+    internal val formNodes get() = graph.nodes.filterNot { it.id in skipped || it.classType in virtualNodes }
     internal fun groupName(node: GraphNode) = groupNames[node.classType] ?: node.title ?: node.classType
     var submitting by mutableStateOf(false)
         private set
@@ -109,7 +110,8 @@ class WorkflowRun internal constructor(
             }
             type to bindings
         }.toMap()
-        val types = registered.filterNot { it in definitions } + ports.values.flatten().map { it.second.first }
+        val types = (registered + ports.values.flatten().map { it.second.first })
+            .filterNot { it in definitions || it in virtualNodes }
         val resolved = types.distinct().map { type ->
             async {
                 val fields = try {
@@ -123,6 +125,7 @@ class WorkflowRun internal constructor(
             }
         }.awaitAll().toMap()
         incompleteForm = resolved.values.any { it == null }
+        resolved.filterValues { it == null }.keys.forEach { schemas.remove(it) }
         for (type in registered) {
             val fields = resolved[type] ?: buildMap {
                 val inputs = targets.first { it.classType == type }.inputs
