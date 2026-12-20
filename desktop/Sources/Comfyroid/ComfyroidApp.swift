@@ -100,6 +100,8 @@ struct Workspace: View {
             }
         } content: {
             listing
+                .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea(edges: .top))
+                .overlay(alignment: .top) { Divider() }
                 .navigationTitle(folder.isEmpty ? current.title : (folder as NSString).lastPathComponent)
                 .navigationSubtitle(server == nil ? "" : "\(results.count)개")
                 .navigationSplitViewColumnWidth(min: 200, ideal: 276, max: 380)
@@ -142,6 +144,7 @@ struct Workspace: View {
                 ContentUnavailableView("항목을 선택하세요", systemImage: current.symbol)
             }
         }
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .onAppear { if server == nil { server = servers.first; connecting = servers.isEmpty } }
         .sheet(isPresented: $connecting) {
             ConnectSheet { url in
