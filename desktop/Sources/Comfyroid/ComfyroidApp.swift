@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import ComfyClient
 
 @main
@@ -7,9 +8,9 @@ struct ComfyroidApp: App {
     var body: some Scene {
         WindowGroup("Comfyroid") {
             Workspace()
-                .frame(minWidth: 820, minHeight: 520)
+                .frame(minWidth: 980, minHeight: 580)
         }
-        .defaultSize(width: 1120, height: 730)
+        .defaultSize(width: 1250, height: 800)
         .commands { SidebarCommands() }
     }
 }
@@ -23,6 +24,16 @@ extension Library {
         case .output: "생성됨"
         case .input: "가져옴"
         case .archive: "보관"
+        }
+    }
+    var accent: Color {
+        switch self {
+        case .app: .teal
+        case .workflow: .indigo
+        case .queue: .orange
+        case .output: .blue
+        case .input: .mint
+        case .archive: .brown
         }
     }
     var symbol: String {
@@ -61,10 +72,16 @@ struct Workspace: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $page) {
+                HStack(spacing: 9) {
+                    Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 36, height: 36)
+                    Text("Comfyroid").font(.title3.bold())
+                }.padding(.vertical, 10)
                 Section("워크플로우") { shortcuts([.app, .workflow, .queue]) }
                 Section("애셋") { shortcuts([.output, .input, .archive]) }
             }
-            .navigationSplitViewColumnWidth(min: 150, ideal: 192, max: 280)
+            .listStyle(.sidebar)
+            .environment(\.defaultMinListRowHeight, 34)
+            .navigationSplitViewColumnWidth(min: 168, ideal: 188, max: 236)
             .safeAreaInset(edge: .bottom) {
                 Menu {
                     ForEach(servers, id: \.self) { url in
@@ -77,7 +94,7 @@ struct Workspace: View {
                         Button("현재 서버 제거", systemImage: "minus.circle") { forget(server) }
                     }
                 } label: {
-                    Label(server ?? "서버 연결", systemImage: "server.rack").lineLimit(1)
+                    Label(client?.base.host ?? "서버 연결", systemImage: "server.rack").lineLimit(1)
                 }
                 .help(server ?? "서버 연결").padding(10)
             }
@@ -85,7 +102,7 @@ struct Workspace: View {
             listing
                 .navigationTitle(folder.isEmpty ? current.title : (folder as NSString).lastPathComponent)
                 .navigationSubtitle(server == nil ? "" : "\(results.count)개")
-                .navigationSplitViewColumnWidth(min: 230, ideal: 330, max: 540)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 276, max: 380)
                 .searchable(text: $search, placement: .toolbar, prompt: "이름, 형식")
                 .toolbar {
                     if !folder.isEmpty {
@@ -101,8 +118,18 @@ struct Workspace: View {
                 }
         } detail: {
             if let client, let row = results.first(where: { $0.id == selected }) {
-                Inspector(client: client, item: row)
-                    .id(row.id + String(revision))
+                Group {
+                    if row.kind == .flow {
+                        FlowPane(client: client, item: row, saved: { name in
+                            if current == .app, let i = rows.firstIndex(where: { $0.id == row.id }) {
+                                rows[i].name = name
+                            }
+                        }, queue: { page = .queue })
+                    } else {
+                        Inspector(client: client, item: row)
+                    }
+                }
+                .id([client.base.absoluteString, current.rawValue, row.id, String(revision)])
             } else if client == nil {
                 ContentUnavailableView {
                     Label("ComfyUI 서버 연결", systemImage: "server.rack")
@@ -135,7 +162,9 @@ struct Workspace: View {
     }
 
     @ViewBuilder private func shortcuts(_ items: [Library]) -> some View {
-        ForEach(items) { item in Label(item.title, systemImage: item.symbol).tag(item) }
+        ForEach(items) { item in
+            Label { Text(item.title) } icon: { Image(systemName: item.symbol).foregroundStyle(item.accent) }.tag(item)
+        }
     }
 
     @ViewBuilder private var listing: some View {
@@ -151,20 +180,35 @@ struct Workspace: View {
             ContentUnavailableView("서버 없음", systemImage: "network")
         } else if results.isEmpty {
             if !search.isEmpty { ContentUnavailableView.search(text: search) }
-            else { ContentUnavailableView("\(current.title) 없음", systemImage: current.symbol) }
+            else if current == .app {
+                ContentUnavailableView {
+                    Label("앱 플로우 없음", systemImage: current.symbol)
+                } description: {
+                    Text("서버 플로우에서 워크플로우를 선택해 입력을 구성하세요.")
+                } actions: {
+                    Button("서버 플로우 보기") { page = .workflow }
+                }
+            } else { ContentUnavailableView("\(current.title) 없음", systemImage: current.symbol) }
         } else {
             List(results, selection: $selected) { row in
-                HStack {
-                    Image(systemName: row.symbol).foregroundStyle(.tint).frame(width: 22)
+                HStack(spacing: 10) {
+                    if row.mediaType?.conforms(to: .image) == true, let url = row.preview {
+                        AsyncImage(url: url) { image in image.resizable().scaledToFill() }
+                            placeholder: { SymbolTile(symbol: "photo", tint: .blue) }
+                            .frame(width: 38, height: 38).clipShape(RoundedRectangle(cornerRadius: 7))
+                    } else {
+                        SymbolTile(symbol: row.kind == .flow ? current.symbol : row.symbol,
+                                   tint: row.kind == .folder ? .blue : (row.symbol == "music.note" ? .pink : current.accent), size: 36)
+                    }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(row.name).lineLimit(1).truncationMode(.middle)
-                        if !row.subtitle.isEmpty {
+                        Text(row.name).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
+                        if !row.subtitle.isEmpty && row.name != row.subtitle {
                             Text(row.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     if row.kind == .folder { Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary) }
-                }.padding(.vertical, 4)
-            }
+                }.padding(.vertical, 7)
+            }.listStyle(.inset(alternatesRowBackgrounds: false))
         }
     }
 

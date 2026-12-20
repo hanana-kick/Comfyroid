@@ -66,7 +66,7 @@ extension ComfyClient {
         return response
     }
 
-    public func save(_ layout: Layout, for workflow: Workflow) async throws -> Workflow {
+    public func save(_ layout: FlowLayout, for workflow: Workflow) async throws -> Workflow {
         let url = try graphURL(workflow.path)
         let updated = try workflow.updated(layout)
         let latest = try await fetch(url)

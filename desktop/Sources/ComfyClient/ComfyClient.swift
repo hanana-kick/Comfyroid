@@ -9,7 +9,7 @@ public enum Library: String, CaseIterable, Identifiable, Sendable {
 public struct Item: Identifiable, Sendable {
     public enum Kind: Sendable { case folder, flow, asset, job }
     public let id: String
-    public let name: String
+    public var name: String
     public let kind: Kind
     public var subtitle: String = ""
     public var path: String = ""

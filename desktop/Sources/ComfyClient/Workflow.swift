@@ -38,7 +38,7 @@ public struct FlowSection: Codable, Sendable, Equatable {
     }
 }
 
-public struct Layout: Codable, Sendable, Equatable {
+public struct FlowLayout: Codable, Sendable, Equatable {
     public var version = 1
     public var name: String?
     public var sections: [FlowSection] = []
@@ -100,7 +100,7 @@ public struct Field: Sendable, Identifiable {
 public struct Workflow: Sendable {
     public let path: String
     public let fields: [String: Field]
-    public let layout: Layout
+    public let layout: FlowLayout
     public let registered: Bool
     public let nodeCount: Int
     public let missing: [String]
@@ -128,11 +128,11 @@ public struct Workflow: Sendable {
         missing = compiler.missing.sorted()
         let extra = json["extra"] as? Object
         let config = extra?["comfyroid"] as? Object
-        var layout = Layout()
+        var layout = FlowLayout()
         registered = config?["appFlow"] != nil
         if let raw = config?["appFlow"] {
             guard raw is Object else { throw FlowError("기존 앱 플로우 설정을 읽을 수 없습니다.") }
-            layout = try JSONDecoder().decode(Layout.self, from: JSONSerialization.data(withJSONObject: raw))
+            layout = try JSONDecoder().decode(FlowLayout.self, from: JSONSerialization.data(withJSONObject: raw))
         }
         var seen = Set(layout.hidden.map(\.id))
         for i in layout.sections.indices {
@@ -149,7 +149,7 @@ public struct Workflow: Sendable {
         self.layout = layout
     }
 
-    func updated(_ layout: Layout) throws -> Data {
+    func updated(_ layout: FlowLayout) throws -> Data {
         var root = try object(source)
         guard root["extra"] == nil || root["extra"] is Object else { throw ClientError.unexpected }
         var extra = root["extra"] as? Object ?? [:]
