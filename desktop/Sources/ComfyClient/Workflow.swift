@@ -75,7 +75,7 @@ public struct Field: Sendable, Identifiable {
     public let albumAsset: AlbumAsset?
     public let minimum: Double?
     public let maximum: Double?
-    let index: Int
+    public let index: Int
 
     func encode(_ raw: String) throws -> Any {
         let invalid = FlowError("\(title) 입력값을 확인하세요.")
@@ -103,7 +103,8 @@ public struct Workflow: Sendable {
     public let fields: [String: Field]
     public let layout: FlowLayout
     public let registered: Bool
-    public let nodeCount: Int
+    public let nodes: [FlowNode]
+    public var nodeCount: Int { nodes.count }
     public let missing: [String]
     let source: Data
     let schemas: [String: Data]
@@ -122,8 +123,8 @@ public struct Workflow: Sendable {
         self.schemas = schemas
         let json = try object(source)
         let compiler = try Compiler(json, schemas: schemas)
-        nodeCount = (json["nodes"] as? [Object])?.count ?? 0
-        guard nodeCount > 0 else { throw FlowError("워크플로우 노드가 없습니다.") }
+        nodes = try compiler.diagram(json)
+        guard !nodes.isEmpty else { throw FlowError("워크플로우 노드가 없습니다.") }
         let available = try compiler.form(json)
         fields = Dictionary(uniqueKeysWithValues: available.map { ($0.id, $0) })
         missing = compiler.missing.sorted()

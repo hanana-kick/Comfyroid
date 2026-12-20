@@ -68,3 +68,10 @@ func previewDemo() async throws {
     #expect(state.id == "p" && state.node == "42" && state.value == 2 && state.max == 5)
     #expect(JobProgress(event.replacingOccurrences(of: "progress", with: "status")) == nil)
 }
+
+@Test func nodeConnections() throws {
+    let data = try JSONSerialization.data(withJSONObject: fixture("workflow"))
+    let flow = try Workflow(path: "demo.json", source: data, schemas: [:])
+    #expect(flow.nodes.first?.outputs == ["2"])
+    #expect(flow.nodes.last?.inputs == ["1"])
+}

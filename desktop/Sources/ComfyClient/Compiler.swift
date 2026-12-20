@@ -288,3 +288,27 @@ final class Compiler {
         return output
     }
 }
+
+public struct FlowNode: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let type: String
+    public let inputs: [String]
+    public let outputs: [String]
+    public let enabled: Bool
+}
+
+extension Compiler {
+    func diagram(_ root: Object) throws -> [FlowNode] {
+        var inputs: [String: [String]] = [:]
+        var outputs: [String: [String]] = [:]
+        for (target, source) in try links(root, prefix: "").sorted(by: { $0.key.slot < $1.key.slot }) {
+            inputs[target.node, default: []].append(source.node)
+            outputs[source.node, default: []].append(target.node)
+        }
+        return try records(root).map { node in
+            FlowNode(id: node.id, title: node.raw["title"] as? String ?? node.type, type: node.type,
+                     inputs: inputs[node.id] ?? [], outputs: outputs[node.id] ?? [], enabled: node.enabled)
+        }
+    }
+}

@@ -9,6 +9,7 @@ struct FlowPane: View {
     let queue: () -> Void
     @State private var workflow: Workflow?
     @State private var values: [String:String] = [:]
+    @State private var browsing = false
     @State private var editing = false
     @State private var busy = false
     @State private var archiveAlbum = true
@@ -63,6 +64,9 @@ struct FlowPane: View {
                     .background(Color(nsColor: .windowBackgroundColor))
                     .disabled(busy)
                 }
+                .sheet(isPresented: $browsing) {
+                    NodeBrowser(client: client, workflow: workflow, values: $values, uploading: $uploading)
+                }
                 .sheet(isPresented: $editing) {
                     FlowEditor(client: client, workflow: workflow, fallback: item.name) { updated in
                         apply(updated)
@@ -100,6 +104,9 @@ struct FlowPane: View {
                 Text("노드 \(flow.nodeCount)개  ·  입력 \(flow.layout.sections.flatMap(\.fields).count)개")
                     .foregroundStyle(.secondary).font(.callout)
             }.frame(maxWidth: .infinity, alignment: .leading)
+            Button { browsing = true; receipt = nil; error = nil } label: {
+                Label("노드 연결", systemImage: "point.3.connected.trianglepath.dotted").labelStyle(.iconOnly)
+            }.help("노드 연결과 입력 보기")
             Button { values = flow.defaults; receipt = nil; error = nil } label: {
                 Label("입력 초기화", systemImage: "arrow.counterclockwise").labelStyle(.iconOnly)
             }.help("실행 입력을 기본값으로 되돌리기").disabled(values == flow.defaults)
@@ -228,7 +235,7 @@ struct InputRow: View {
             if case .success(let url) = result { upload(url) }
         }
         .sheet(isPresented: $choosing) {
-            ChoiceSheet(title: label, options: choices, selection: $value)
+            ChoiceSheet(title: label, options: choices, selection: $value, client: field.upload == nil ? nil : client)
         }
     }
 
@@ -299,6 +306,9 @@ private struct ChoiceSheet: View {
     let title: String
     let options: [String]
     @Binding var selection: String
+    let client: ComfyClient?
+    @State private var preview: Item?
+    @State private var assets: [String: Item] = [:]
     @Environment(\.dismiss) var dismiss
     @State private var query = ""
     var body: some View {
@@ -311,11 +321,31 @@ private struct ChoiceSheet: View {
                     dismiss()
                 } label: {
                     HStack {
+                        if let file = assets[option], file.mediaType?.conforms(to: .image) == true {
+                            AsyncImage(url: file.preview) { image in image.resizable().scaledToFit() }
+                                placeholder: { Image(systemName: "photo") }.frame(width: 44, height: 44)
+                        }
                         Text(option.isEmpty ? "없음" : option)
                         Spacer()
                         if selection == option { Image(systemName: "checkmark").foregroundStyle(.tint) }
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                if let file = assets[option] {
+                    Button("미리보기") { preview = file }.buttonStyle(.link)
+                }
+            }
+            .task {
+                if let client, let rows = try? await client.list(.input) {
+                    for row in rows { assets[row.path] = row }
+                }
+            }
+            .sheet(item: $preview) { file in
+                if let client {
+                    VStack {
+                        Inspector(client: client, item: file, progress: nil)
+                        Button("닫기") { preview = nil }.keyboardShortcut(.cancelAction)
+                    }.padding().frame(width: 650, height: 480)
+                }
             }
             HStack { Spacer(); Button("취소") { dismiss() }.keyboardShortcut(.cancelAction) }
         }.padding(20).frame(width: 480,height: 420)
