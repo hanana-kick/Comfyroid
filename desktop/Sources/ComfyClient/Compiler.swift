@@ -186,6 +186,7 @@ final class Compiler {
                 let multiline = config["multiline"] as? Bool == true || text(value).contains("\n")
                 fields.append(Field(ref: ref, title: socket.label.isEmpty ? socket.name : socket.label, group: title,
                                     kind: kind, original: text(value), choices: choices, multiline: multiline, upload: upload,
+                                    albumAsset: node.type == "HanaMusicAlbum" ? AlbumAsset(rawValue: socket.name) : nil,
                                     minimum: config["min"] as? Double, maximum: config["max"] as? Double, index: index))
             }
         }

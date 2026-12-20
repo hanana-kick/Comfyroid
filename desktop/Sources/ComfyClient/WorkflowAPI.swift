@@ -91,14 +91,17 @@ extension ComfyClient {
     }
 
     public func upload(_ file: URL) async throws -> String {
+        try await upload(file, name: file.lastPathComponent, target: .input, folder: "")
+    }
+
+    private func upload(_ file: URL, name: String, target: Library, folder: String) async throws -> String {
         let boundary = UUID().uuidString
-        let name = file.lastPathComponent
         guard !name.isEmpty, !name.contains(where: { $0.isNewline || "\"\\:".contains($0) }) else {
             throw FlowError("파일 이름을 확인하세요.")
         }
-        let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let mime = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         var body = Data()
-        for (key,value) in [("type","input"),("overwrite","false")] {
+        for (key,value) in [("type",target.rawValue),("overwrite","false"),("subfolder",folder)] {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n".utf8))
         }
         body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"image\"; filename=\"\(name)\"\r\nContent-Type: \(mime)\r\n\r\n".utf8))
@@ -106,12 +109,78 @@ extension ComfyClient {
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
         let reply = try await post(base.appending(path: "upload/image"), data: body, contentType: "multipart/form-data; boundary=\(boundary)")
         let data = try object(reply)
-        guard data["type"] as? String == "input", let filename = data["name"] as? String,
+        guard data["type"] as? String == target.rawValue, let filename = data["name"] as? String,
               !filename.contains("/") else { throw ClientError.unexpected }
         let path = [text(data["subfolder"]), filename].filter { !$0.isEmpty }.joined(separator: "/")
         guard path.components(separatedBy: "/").allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\\") }) else {
             throw ClientError.unexpected
         }
         return path
+    }
+}
+
+public enum AlbumAsset: String, Sendable {
+    case songs
+    case cover = "cover_file"
+
+    public var destination: Library { self == .songs ? .output : .input }
+
+    public func accepts(_ name: String) -> Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return self == .songs ? ext == "song" : ["jpg", "jpeg", "png", "webp"].contains(ext)
+    }
+
+    public func directPath(_ item: Item, from source: Library) -> String? {
+        guard destination == source, accepts(item.name) else { return nil }
+        if self == .songs {
+            guard item.name.hasSuffix(".song") else { return nil }
+            // Bare names resolve under music_prod_v11f in HanaMusic.
+            if !item.path.contains("/") { return "./" + item.path }
+        }
+        return item.path
+    }
+
+    public func key(_ path: String) -> String {
+        guard self == .songs else { return path }
+        if path.hasPrefix("./") { return String(path.dropFirst(2)) }
+        return path.contains("/") ? path : "music_prod_v11f/" + path
+    }
+}
+
+extension ComfyClient {
+    public func albumPath(_ item: Item, from source: Library, for role: AlbumAsset) async throws -> String {
+        guard role.accepts(item.name), [.output, .input, .archive].contains(source),
+              !item.path.contains(where: { $0.isNewline }), !item.name.contains("/") else {
+            throw FlowError("지원하지 않는 앨범 파일입니다.")
+        }
+        if let direct = role.directPath(item, from: source) { return direct }
+        let folder = (item.path as NSString).deletingLastPathComponent
+        let body = ["type": source.rawValue, "filename": item.name, "subfolder": folder, "version": item.version ?? ""]
+        do {
+            let reply = try await post(base.appending(path: "comfyroid/album-asset"),
+                                       data: JSONSerialization.data(withJSONObject: body))
+            let file = try object(reply)
+            guard file["type"] as? String == role.destination.rawValue,
+                  let name = file["filename"] as? String, role.accepts(name), !name.contains("/"),
+                  let dir = file["subfolder"] as? String, dir.hasPrefix("ComfyroidAlbums/"),
+                  !dir.split(separator: "/").contains("..") else { throw ClientError.unexpected }
+            return dir + "/" + name
+        } catch ClientError.status(let code) where code == 404 || code == 405 {
+            // Older extensions can still use the standard upload route for small files.
+            let size = item.version?.split(separator: ":").dropFirst().first.flatMap { Int64($0) }
+            let limit = 99 * 1024 * 1024
+            let tooLarge = FlowError("대용량 파일을 복사하려면 ComfyUI-Comfyroid 확장을 업데이트하고 서버를 재시작하세요.")
+            if let size, size > limit { throw tooLarge }
+            let url = assetURL(source, item.name, folder, original: true)
+            let (temp, response) = try await URLSession.shared.download(from: url, delegate: WriteDelegate())
+            defer { try? FileManager.default.removeItem(at: temp) }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ClientError.unexpected }
+            let bytes = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            guard let bytes, bytes <= limit else { throw tooLarge }
+            guard size == nil || Int64(bytes) == size else { throw FlowError("파일이 변경되었습니다. 다시 선택하세요.") }
+            let name = role == .songs ? String(item.name.dropLast(5)) + ".song" : item.name
+            try Task.checkCancellation()
+            return try await upload(temp, name: name, target: role.destination, folder: "ComfyroidAlbums")
+        }
     }
 }

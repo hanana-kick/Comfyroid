@@ -72,6 +72,7 @@ public struct Field: Sendable, Identifiable {
     public let choices: [String]
     public let multiline: Bool
     public let upload: String?
+    public let albumAsset: AlbumAsset?
     public let minimum: Double?
     public let maximum: Double?
     let index: Int

@@ -192,7 +192,9 @@ struct InputRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if field.multiline && field.choices.isEmpty {
+            if let role = field.albumAsset {
+                AlbumInput(client: client, role: role, title: label, value: $value, uploading: $uploading)
+            } else if field.multiline && field.choices.isEmpty {
                 HStack {
                     caption
                     Spacer()

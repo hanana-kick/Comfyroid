@@ -37,6 +37,8 @@ swift run --package-path desktop Comfyroid
 
 서버 플로우에서 워크플로우를 선택해 앱 플로우로 추가할 수 있습니다. 편집(⌘E)에서 입력 라벨, 기본값, 순서, 섹션과 표시 여부를 지정하세요. 서버에 저장(⌘S)하면 Android와 공유하는 워크플로우의 `extra.comfyroid.appFlow`가 갱신됩니다. 실행 화면에서 바꾼 값은 해당 요청에만 적용됩니다. 실행(⌘Return) 후 실행 큐에서 접수된 작업을 확인하세요.
 
+맥의 HanaMusicAlbum 입력에서 **곡 선택**과 **커버 선택**을 열면 생성됨·가져옴·보관을 검색할 수 있습니다. 수록곡은 .song 파일을 여러 개 선택하고 위아래 버튼으로 순서를 바꿉니다. 커버는 PNG, JPG, JPEG, WebP 중 하나를 선택합니다. 앨범 노드가 직접 읽을 수 없는 위치의 파일은 선택 확정 시 원본을 유지하고 서버의 ComfyroidAlbums 폴더에 복사합니다. 확장에 `/comfyroid/album-asset`이 없으면 맥을 경유하며 99 MiB를 초과하는 파일 복사에는 확장 업데이트가 필요합니다. 격리된 복사 테스트는 `python3 -B desktop/test-album.py`로 실행합니다.
+
 애셋 목록에는 서버 확장이 필요합니다. 이미지와 영상은 확대할 수 있고 음악은 앨범 커버가 있으면 함께 표시합니다. `.song` 재생에는 확장 v1.2.0 이상의 FLAC 경로를 사용합니다. 원본 저장은 `.song` 전체를 내려받습니다. 텍스트는 최대 2 MiB까지 표시합니다. OBJ 등 지원되는 모델은 드래그로 회전하고 시점을 초기화할 수 있습니다. 미디어와 모델 지원 범위는 macOS 디코더와 SceneKit, Model I/O에 따릅니다. [로컬 데모](server/preview_demo/README.md)에서 실제 생성 없이 편집과 실행 요청을 시험할 수 있습니다.
 
 로컬 데모가 실행 중일 때 `COMFYROID_DEMO=1 swift test --package-path desktop`으로 읽기 전용 연결 테스트를 포함할 수 있습니다. 패키징과 배포는 [릴리즈 안내](RELEASE.md)를 참조하세요.

@@ -16,6 +16,7 @@ public struct Item: Identifiable, Sendable {
     public var preview: URL?
     public var original: URL?
     public var modified: Date?
+    public var version: String?
 }
 
 public struct Graph: Sendable {
@@ -109,7 +110,7 @@ public struct ComfyClient: Sendable {
                 let original = assetURL(library, name, folder, original: true)
                 let date = (file["modified"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
                 return Item(id: path, name: name, kind: .asset, subtitle: ext.uppercased(), path: path,
-                            preview: assetURL(library, name, folder), original: original, modified: date)
+                            preview: assetURL(library, name, folder), original: original, modified: date, version: file["version"] as? String)
             }
         }
     }

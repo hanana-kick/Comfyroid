@@ -64,3 +64,39 @@ func serverDryRun() async throws {
         #expect(!prompt.isEmpty)
     }
 }
+
+@Test func albumInputs() throws {
+    let source = Data(#"{"nodes":[{"id":1,"type":"HanaMusicAlbum","inputs":[{"name":"songs","widget":{}},{"name":"cover_file","widget":{}}],"widgets_values":["",""]}]}"#.utf8)
+    let schemas = ["HanaMusicAlbum":Data(#"{"output_node":true,"input":{"required":{"songs":["STRING",{"multiline":true}],"cover_file":["STRING",{}]}}}"#.utf8)]
+    let flow = try Workflow(path: "album.json", source: source, schemas: schemas)
+    let tracks = try #require(flow.fields.values.first { $0.albumAsset == .songs })
+    let cover = try #require(flow.fields.values.first { $0.albumAsset == .cover })
+    let song = Item(id: "a", name: "a.song", kind: .asset, path: "a.song")
+    #expect(AlbumAsset.songs.directPath(song, from: .output) == "./a.song")
+    #expect(AlbumAsset.songs.directPath(song, from: .input) == nil)
+    #expect(AlbumAsset.songs.directPath(song, from: .archive) == nil)
+    #expect(AlbumAsset.songs.key("a.song") == AlbumAsset.songs.key("music_prod_v11f/a.song"))
+    #expect(!AlbumAsset.songs.accepts("a.flac"))
+    #expect(AlbumAsset.cover.accepts("cover.WEBP"))
+    #expect(!AlbumAsset.cover.accepts("cover.gif"))
+    let order = "music_prod_v11f/b.song\n./a.song"
+    let payload = try object(flow.request([tracks.id: order, cover.id: "art/cover.png"]))
+    let inputs = try #require((payload["prompt"] as? [String:Object])?["1"]?["inputs"] as? Object)
+    #expect(inputs["songs"] as? String == order)
+    #expect(inputs["cover_file"] as? String == "art/cover.png")
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["COMFYROID_ALBUM_FIXTURE"] != nil))
+func albumFixture() async throws {
+    let port = try #require(ProcessInfo.processInfo.environment["COMFYROID_ALBUM_FIXTURE"].flatMap(UInt16.init))
+    let client = try ComfyClient("http://127.0.0.1:\(port)")
+    for source in [Library.output, .input, .archive] {
+        for role in [AlbumAsset.cover, .songs] {
+            let files = try await client.list(source)
+            let file = try #require(files.first { role.accepts($0.name) && !$0.path.hasPrefix("ComfyroidAlbums/") })
+            let path = try await client.albumPath(file, from: source, for: role)
+            let targets = try await client.list(role.destination)
+            #expect(targets.contains { role.directPath($0, from: role.destination) == path })
+        }
+    }
+}
