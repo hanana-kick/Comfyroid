@@ -1,6 +1,6 @@
-# Comfyroid APK 배포
+# Comfyroid 배포
 
-[Release APK](https://github.com/hanana-kick/Comfyroid/actions/workflows/release-apk.yml)에서 **Run workflow**를 누르고 브랜치와 버전 태그를 지정합니다. 일반 브랜치 푸시로는 배포되지 않습니다.
+[Release Comfyroid](https://github.com/hanana-kick/Comfyroid/actions/workflows/release.yml)에서 **Run workflow**를 누르고 브랜치와 버전 태그를 지정합니다. 일반 브랜치 푸시로는 배포되지 않습니다.
 
 - **검증**은 `publish`를 끈 기본값으로 실행합니다. 빌드, 린트, 단위 테스트 작업과 APK 정렬 검사를 실행합니다. 서명 키를 사용하거나 태그와 릴리즈를 만들지 않습니다.
 - **배포**는 `publish`를 켜고 실행합니다. 새 태그는 선택한 커밋에 생성됩니다. 다른 커밋을 가리키는 태그나 기존 릴리즈는 덮어쓰지 않습니다.
@@ -13,7 +13,32 @@ git push origin v1.0.0
 
 [GitHub Releases](https://github.com/hanana-kick/Comfyroid/releases)에 `Comfyroid-v1.0.0.apk`와 `Comfyroid-v1.0.0.apk.sha256`이 올라갑니다. 두 파일을 같은 폴더에 받고 `shasum -a 256 -c Comfyroid-v1.0.0.apk.sha256`으로 확인할 수 있습니다.
 
-## 최초 서명 설정
+## macOS 및 통합 빌드
+
+- 기존 태그 푸시는 Android APK와 체크섬만 배포합니다.
+- 통합 빌드는 수동 실행에서 `include_macos`를 켭니다. Android와 Apple Silicon·Intel용 macOS 빌드가 같은 버전으로 실행됩니다. `publish`까지 켜면 각 파일과 SHA-256 체크섬을 한 릴리즈에 게시합니다. 선택한 작업이 실패하면 게시하지 않습니다.
+- [Build macOS](https://github.com/hanana-kick/Comfyroid/actions/workflows/release-macos.yml)를 단독 실행하면 테스트와 DMG 생성 후 Actions 아티팩트만 남깁니다.
+
+현재 macOS 자동 빌드는 임시 서명(ad hoc)을 사용하며 Apple 공증을 받지 않았습니다. 외부에서 받은 파일은 Gatekeeper가 실행을 제한할 수 있습니다. 개발자 배포용으로 전환하려면 Developer ID Application 서명과 공증 절차를 추가하세요. Android 서명 키는 macOS 작업에 전달되지 않습니다.
+
+### 로컬 macOS 패키징
+
+Xcode의 Swift 6 도구와 macOS SDK가 있는 Mac에서 실행합니다. 기본값은 현재 Mac의 아키텍처입니다. 키체인의 서명 ID를 사용하려면 `MAC_SIGN_IDENTITY`를 설정하세요.
+
+```sh
+./desktop/package.sh 1.3.0
+open desktop/build/Comfyroid.app
+```
+
+두 아키텍처를 각각 빌드할 때는 다음과 같이 출력 경로를 분리합니다.
+
+```sh
+for arch in arm64 x86_64; do
+  ARCH="$arch" OUT_DIR="$PWD/desktop/build/$arch" ./desktop/package.sh 1.3.0
+done
+```
+
+## Android 최초 서명 설정
 
 배포에 사용할 Android 키스토어를 저장소 밖에 보관하고, [Actions secrets](https://github.com/hanana-kick/Comfyroid/settings/secrets/actions)에 아래 값을 등록합니다. 서명 키가 없거나 서명 검증이 실패하면 게시가 중단됩니다.
 

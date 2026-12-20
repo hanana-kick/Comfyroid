@@ -1,29 +1,27 @@
-name: Release APK
-run-name: ${{ (github.event_name == 'push' || inputs.publish) && 'Release' || 'Check' }} Comfyroid ${{ inputs.tag || github.ref_name }}
-
+name: Build Android
 on:
-  push:
-    tags: ['v*.*.*']
-  workflow_dispatch:
+  workflow_call:
     inputs:
       tag:
-        description: 'Version tag (v1.2.3)'
         type: string
         required: true
       publish:
-        description: 'Publish the signed APK to GitHub Releases'
         type: boolean
-        default: false
+        required: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: apk-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
-
 env:
-  TAG: ${{ inputs.tag || github.ref_name }}
+  TAG: ${{ inputs.tag }}
   BUILD_TOOLS: '36.0.0'
 
 jobs:
@@ -60,13 +58,13 @@ jobs:
         run: |
           ./gradlew --no-daemon \
             -PreleaseVersionName="${TAG#v}" -PreleaseVersionCode="$VERSION_CODE" \
-            :app:assembleRelease :app:lintRelease :app:test
+            :app:assembleRelease :app:lintRelease :app:test :shared:core:test
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -c -P 16 4 \
             app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Sign and verify APK
         id: sign
-        if: github.event_name == 'push' || inputs.publish
+        if: inputs.publish
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -101,38 +99,3 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-
-  publish:
-    needs: build
-    if: github.event_name == 'push' || inputs.publish
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: Comfyroid-${{ env.TAG }}
-
-      - name: Publish signed APK and checksum
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          apk="Comfyroid-$TAG.apk"
-          sha256sum --check "$apk.sha256"
-          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
-          if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
-            if [[ $(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha) != "$GITHUB_SHA" ]]; then
-              echo '::error::This tag already points to a different commit.'
-              exit 1
-            fi
-            target=(--verify-tag)
-          elif [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
-            target=(--target "$GITHUB_SHA")
-          else
-            echo '::error::The pushed tag no longer exists.'
-            exit 1
-          fi
-          gh release create "$TAG" "$apk" "$apk.sha256" "${target[@]}" \
-            --title "Comfyroid $TAG" --generate-notes

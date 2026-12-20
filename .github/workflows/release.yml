@@ -1,0 +1,96 @@
+name: Release Comfyroid
+run-name: ${{ (github.event_name == 'push' || inputs.publish) && 'Release' || 'Check' }} Comfyroid ${{ inputs.tag || github.ref_name }}
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag (v1.2.3)'
+        type: string
+        required: true
+      publish:
+        description: 'Publish selected builds to GitHub Releases'
+        type: boolean
+        default: false
+
+      include_macos:
+        description: 'Include ad-hoc signed macOS test DMGs (not notarized)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  android:
+    uses: ./.github/workflows/release-android.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      publish: ${{ github.event_name == 'push' || inputs.publish }}
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+  macos:
+    if: inputs.include_macos
+    uses: ./.github/workflows/release-macos.yml
+    with:
+      tag: ${{ inputs.tag }}
+
+  publish:
+    needs: [android, macos]
+    if: >-
+      always() && !cancelled() && (github.event_name == 'push' || inputs.publish) &&
+      needs.android.result == 'success' &&
+      (!inputs.include_macos || needs.macos.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: Comfyroid-${{ env.TAG }}*
+          merge-multiple: true
+
+      - name: Verify and publish release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          apk="Comfyroid-$TAG.apk"
+          files=("$apk" "$apk.sha256")
+          if [[ "${{ inputs.include_macos }}" == "true" ]]; then
+            for arch in arm64 x86_64; do
+              dmg="Comfyroid-$TAG-macOS-$arch.dmg"
+              files+=("$dmg" "$dmg.sha256")
+              sha256sum --check "$dmg.sha256"
+            done
+          fi
+          sha256sum --check "$apk.sha256"
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$TAG" <<< "$refs"; then
+            if [[ $(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha) != "$GITHUB_SHA" ]]; then
+              echo '::error::This tag already points to a different commit.'
+              exit 1
+            fi
+            target=(--verify-tag)
+          elif [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            target=(--target "$GITHUB_SHA")
+          else
+            echo '::error::The pushed tag no longer exists.'
+            exit 1
+          fi
+          gh release create "$TAG" "${files[@]}" "${target[@]}" \
+            --title "Comfyroid $TAG" --generate-notes
