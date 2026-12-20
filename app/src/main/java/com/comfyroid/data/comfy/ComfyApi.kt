@@ -382,6 +382,8 @@ private fun JsonObject?.toPromptGraph(): WorkflowGraph {
 }
 
 internal fun JsonObject.toWorkflowGraph(): WorkflowGraph {
+    val subgraphs = ((this["definitions"] as? JsonObject)?.get("subgraphs") as? JsonArray)
+        .orEmpty().filterIsInstance<JsonObject>().associateBy { it["id"].stringOrNull() }
     val linksById = mutableMapOf<String, GraphLink>()
     (this["links"] as? JsonArray).orEmpty().forEach { element ->
         fun field(index: Int, key: String): JsonElement? = when (element) {
@@ -407,7 +409,7 @@ internal fun JsonObject.toWorkflowGraph(): WorkflowGraph {
         val size = node["size"] as? JsonArray
         val widgetValues = (node["widgets_values"] as? JsonArray).orEmpty()
         val sockets = (node["inputs"] as? JsonArray).orEmpty()
-        val indices = widgetIndices(classType, sockets, widgetValues)
+        val indices = widgetIndices(classType, sockets, widgetValues, subgraphs[classType])
         val inputs = sockets.mapIndexedNotNull { slot, inputElement ->
             val input = inputElement as? JsonObject ?: return@mapIndexedNotNull null
             val name = input["name"].stringOrNull() ?: return@mapIndexedNotNull null

@@ -81,6 +81,7 @@ internal fun widgetIndices(
     classType: String,
     inputs: List<JsonElement>,
     values: List<JsonElement>,
+    subgraph: JsonObject? = null,
 ): Map<Int, Int> {
     val sockets = inputs.indices.filter { (inputs[it] as? JsonObject)?.get("widget") is JsonObject }
     if (sockets.isEmpty()) return emptyMap()
@@ -88,11 +89,22 @@ internal fun widgetIndices(
         sockets.filterNot { (inputs[it] as JsonObject)["type"] == JsonPrimitive("RESOLUTION_PREVIEW") }
     } else sockets
     val names = serialized.map { ((inputs[it] as JsonObject)["name"] as? JsonPrimitive)?.contentOrNull }
-    val indices = valueSlots(classType, names, values) ?: return emptyMap()
+    // Promoted PrimitiveInt controls retain their extra seed mode, even when
+    // the enclosing workflow gives the port an arbitrary localized name.
+    val primitiveInts = if (subgraph != null && values.size == names.size + 1) {
+        val boundary = ((subgraph["inputNode"] as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull
+        subgraph.toWorkflowGraph().nodes.filter { it.classType == "PrimitiveInt" }
+            .flatMap { it.inputs }
+            .filter { boundary != null && it.linkedNodeId == boundary && it.name == "value" }
+            .mapNotNull { it.linkedSlot }.toSet()
+    } else emptySet()
+    val indices = valueSlots(classType, names, values, serialized.indices.filter { serialized[it] in primitiveInts }) ?: return emptyMap()
     return serialized.zip(indices).toMap()
 }
 
-private fun valueSlots(classType: String, names: List<String?>, values: List<JsonElement>): List<Int>? {
+private fun valueSlots(classType: String, names: List<String?>, values: List<JsonElement>,
+    primitiveInts: List<Int> = emptyList(),
+): List<Int>? {
     if (values.size == names.size) return names.indices.toList()
     if (values.size != names.size + 1) return null
     if (classType in setOf("LoadImage", "LoadImageMask") &&
@@ -103,7 +115,7 @@ private fun valueSlots(classType: String, names: List<String?>, values: List<Jso
     }
     val seed = names.indices.singleOrNull {
         val name = names[it]?.substringAfterLast('.') ?: return@singleOrNull false
-        (name == "seed" || name.endsWith("_seed") || (name == "value" && classType == "PrimitiveInt")) &&
+        (it in primitiveInts || name == "seed" || name.endsWith("_seed") || (name == "value" && classType == "PrimitiveInt")) &&
             values[it].scalarKind("INT") != null &&
             (values[it + 1] as? JsonPrimitive)?.contentOrNull in setOf("fixed", "increment", "decrement", "randomize")
     } ?: return null

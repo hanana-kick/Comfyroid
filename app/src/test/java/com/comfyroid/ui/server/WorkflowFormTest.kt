@@ -104,6 +104,34 @@ class WorkflowFormTest {
     }
 
     @Test
+    fun promotedSeedModeDoesNotHideMultilinePortsOrShiftFollowingValues() = runBlocking {
+        val doc = document("""
+            {"nodes":[{"id":10,"type":"song","inputs":[
+              {"name":"가사","type":"STRING","widget":{}},
+              {"name":"시드 (Seed)","type":"INT","widget":{}},
+              {"name":"ABC","type":"STRING","widget":{}}
+            ],"widgets_values":["verse",42,"fixed",""]}],
+            "definitions":{"subgraphs":[{"id":"song","inputNode":{"id":-10},"nodes":[
+              {"id":101,"type":"PrimitiveStringMultiline","inputs":[{"name":"value","link":1}]},
+              {"id":102,"type":"PrimitiveInt","inputs":[{"name":"value","link":2}]},
+              {"id":103,"type":"PrimitiveStringMultiline","inputs":[{"name":"value","link":3}]}
+            ],"links":[[1,-10,0,101,0],[2,-10,1,102,0],[3,-10,2,103,0]]}]}}
+        """)
+        val run = WorkflowRun(server, api(
+            "PrimitiveStringMultiline" to """{"value":["STRING",{"multiline":true}]}""",
+            "PrimitiveInt" to """{"value":["INT"]}""",
+        ), this, doc)
+        run.prepareForm()
+        val fields = run.formSections().single().fields
+        assertEquals(listOf(0, 1, 3), fields.map { it.input.widgetIndex })
+        assertEquals(listOf("가사", "ABC"), fields.filter { run.spec(it.node, it.input)?.multiline == true }.map { it.input.name })
+        val edited = doc.edited(mapOf(("10" to 2) to "X:1\nK:C"))
+        assertEquals("X:1\nK:C", document(edited.json.toString()).graph.nodes.single().inputs.last().value)
+        assertTrue(edited.json.toString().contains("42,\"fixed\""))
+        assertTrue(document(doc.json.toString().replace("PrimitiveInt", "Unknown")).graph.editableInputs.isEmpty())
+    }
+
+    @Test
     fun formUsesSubgraphInputMetadataAndHidesLinkedOrMutedControls() = runBlocking {
         val document = document("""
             {"nodes":[
