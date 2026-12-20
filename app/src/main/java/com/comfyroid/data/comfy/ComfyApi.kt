@@ -97,11 +97,59 @@ class ComfyApi(
             }.reversed()
         }
 
-    suspend fun workflows(server: Server): List<String> = withContext(Dispatchers.IO) {
-        val root = json.parseToJsonElement(
-            get("${server.baseUrl}/userdata?dir=workflows&recurse=true"),
-        ) as? JsonArray ?: throw IOException("Unexpected /userdata response")
-        root.mapNotNull { it.stringOrNull() }.sorted()
+    // Directory paths end in '/' so even empty folders can be listed.
+    internal suspend fun workflows(server: Server, folder: String): List<String> = withContext(Dispatchers.IO) {
+        val prefix = if (folder.isEmpty()) "" else "$folder/"
+        val url = "${server.baseUrl}/v2/userdata".toHttpUrl().newBuilder()
+            .addQueryParameter("path", "workflows/$folder".trimEnd('/')).build()
+        val entries = try {
+            json.parseToJsonElement(get(url.toString())) as? JsonArray
+        } catch (_: IOException) {
+            null
+        }
+        if (entries != null) {
+            entries.mapNotNull {
+                val item = it as? JsonObject ?: return@mapNotNull null
+                val name = item["name"]?.stringOrNull() ?: return@mapNotNull null
+                when {
+                    item["type"]?.stringOrNull() == "directory" -> "$prefix$name/"
+                    name.endsWith(".json", true) -> prefix + name
+                    else -> null
+                }
+            }.sorted()
+        } else {
+            val root = json.parseToJsonElement(get("${server.baseUrl}/userdata?dir=workflows&recurse=true"))
+                as? JsonArray ?: throw IOException("Unexpected /userdata response")
+            root.mapNotNull {
+                val path = it.stringOrNull()?.takeIf { p -> p.startsWith(prefix) } ?: return@mapNotNull null
+                val rest = path.removePrefix(prefix)
+                if ('/' in rest) prefix + rest.substringBefore('/') + "/" else path.takeIf { p -> p.endsWith(".json", true) }
+            }.distinct().sorted()
+        }
+    }
+
+    internal suspend fun createWorkflowFolder(server: Server, path: String) {
+        // ComfyUI creates parent directories on upload. Keep a non-workflow marker for empty folders.
+        changeFile(Request.Builder().url(workflowUrl(server, "$path/comfyroid.folder") + "?overwrite=false")
+            .post("".toRequestBody()))
+    }
+
+    internal suspend fun moveWorkflow(server: Server, path: String, target: String) {
+        require(path.endsWith(".json", true) && target.endsWith(".json", true))
+        val dest = workflowUrl(server, target).substringAfterLast('/')
+        changeFile(Request.Builder().url(workflowUrl(server, path) + "/move/$dest?overwrite=false")
+            .post("".toRequestBody()))
+    }
+
+    internal suspend fun deleteWorkflow(server: Server, path: String) {
+        require(path.endsWith(".json", true))
+        changeFile(Request.Builder().url(workflowUrl(server, path)).delete())
+    }
+
+    private suspend fun changeFile(builder: Request.Builder) = withContext(Dispatchers.IO) {
+        client.newCall(builder.build()).execute().use {
+            if (it.code !in listOf(200, 201, 204)) throw IOException("HTTP ${it.code}")
+        }
     }
 
     internal suspend fun nodeSchema(server: Server, classType: String): JsonObject =
@@ -374,6 +422,7 @@ internal fun JsonObject.toWorkflowGraph(): WorkflowGraph {
                 linkedNodeId = link?.fromNodeId,
                 linkedSlot = link?.fromSlot,
                 widgetIndex = widgetIndex,
+                label = input["label"].stringOrNull()?.takeIf { it.isNotBlank() },
                 kind = if (connected) null else value.scalarKind(type),
             )
         }

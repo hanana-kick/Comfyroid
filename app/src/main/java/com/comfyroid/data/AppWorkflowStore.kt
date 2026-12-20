@@ -24,6 +24,7 @@ data class AppWorkflow(
     val name: String,
     val sourcePath: String,
     val fromFile: Boolean = false,
+    val folder: String = "",
 )
 
 private val workflowLock = Mutex()
@@ -36,23 +37,32 @@ class AppWorkflowStore(context: Context) {
         entries().sortedWith(compareBy({ it.name.lowercase() }, { it.sourcePath }))
     }
 
-    suspend fun add(
+    suspend fun folders(server: Server): List<String> = inDirectory(server.id) {
+        listFiles().orEmpty().filter { it.extension == "folder" }.map { it.readText() }
+    }
+
+    suspend fun createFolder(server: Server, path: String) = inDirectory(server.id) {
+        if (!isDirectory && !mkdirs()) throw IOException("Cannot create workflow directory")
+        File(this, "${UUID.randomUUID()}.folder").writeText(path)
+    }
+
+    suspend fun save(
         server: Server,
         path: String,
         document: WorkflowDocument,
+        folder: String,
+        name: String = path.substringAfterLast('/').removeSuffix(".json"),
         fromFile: Boolean = false,
+        id: String? = null,
     ): AppWorkflow = inDirectory(server.id) {
-        require(path.none { it == '\\' || it.isISOControl() })
-        require(path.split('/').all { it.isNotBlank() && it != "." && it != ".." })
         require(document.graph.nodes.isNotEmpty()) { "Empty workflow" }
-        val saved = entries()
-        require(fromFile || saved.none { !it.fromFile && it.sourcePath == path }) { "Workflow already imported" }
-        val filename = path.substringAfterLast('/')
-        val base = filename.removeSuffix(".json").trim().ifBlank { filename }
-        var name = base
+        val title = name.trim()
+        require(title.isNotBlank() && title.none { it.isISOControl() })
+        val taken = entries().filter { it.folder == folder && it.id != id }.map { it.name }.toSet()
+        var displayName = title
         var number = 2
-        while (fromFile && saved.any { it.name == name }) name = "$base (${number++})"
-        val entry = AppWorkflow(UUID.randomUUID().toString(), name, path, fromFile)
+        while (displayName in taken) displayName = "$title (${number++})"
+        val entry = AppWorkflow(id ?: UUID.randomUUID().toString(), displayName, path, fromFile, folder)
         if (!isDirectory && !mkdirs()) throw IOException("Cannot create workflow directory")
         fileFor(entry.id).writeEntry(entry) { it.write(document.json.toString()) }
         entry
@@ -66,13 +76,11 @@ class AppWorkflowStore(context: Context) {
         }
     }
 
-    suspend fun rename(server: Server, id: String, name: String) = inDirectory(server.id) {
-        val title = name.trim()
-        require(title.isNotBlank() && title.none { it.isISOControl() })
+    suspend fun move(server: Server, id: String, folder: String) = inDirectory(server.id) {
         val file = fileFor(id)
         file.bufferedReader().use { reader ->
             val entry = reader.header(id)
-            file.writeEntry(entry.copy(name = title)) { reader.copyTo(it) }
+            file.writeEntry(entry.copy(folder = folder)) { reader.copyTo(it) }
         }
     }
 

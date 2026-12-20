@@ -227,6 +227,7 @@ fun ServerScreen(
     val focus = LocalFocusManager.current
     fun navigateBack() {
         when {
+            destination == ServerSection.Workflows && viewModel.libraryBack() -> Unit
             destination != ServerSection.Nodes -> section = ServerSection.Nodes
             selectedWorkflowPath != null -> viewModel.dismissWorkflow()
             else -> onBack()
@@ -283,7 +284,7 @@ fun ServerScreen(
                     onBack = ::navigateBack,
                     title = {
                         Text(
-                            text = stringResource(if (workflows) R.string.workflows else R.string.results),
+                            text = stringResource(if (!workflows) R.string.results else if (viewModel.draft != null) R.string.layout_editor else R.string.workflows),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -296,14 +297,7 @@ fun ServerScreen(
                     if (workflows) {
                         WorkflowLibrary(
                             state = state.workflows,
-                            onTab = viewModel::showAppTab,
-                            onAdd = viewModel::addWorkflow,
-                            onRemove = viewModel::removeWorkflow,
-                            onRename = viewModel::renameWorkflow,
-                            onRefreshCopies = viewModel::refreshCopies,
-                            onImportFile = viewModel::importFile,
-                            onExportFile = viewModel::exportFile,
-                            onFileNoticeShown = viewModel::clearFileNotice,
+                            vm = viewModel,
                             onOpen = { path, appId ->
                                 if (path != selectedWorkflowPath || appId != selectedAppId || state.workflows.detailError != null) {
                                     nodeState.removeState(ServerSection.Nodes)
@@ -311,7 +305,6 @@ fun ServerScreen(
                                 }
                                 section = ServerSection.Nodes
                             },
-                            onRetry = { viewModel.loadWorkflows(force = true) },
                         )
                     } else {
                         ResultsContent(state, server) { viewer = it }

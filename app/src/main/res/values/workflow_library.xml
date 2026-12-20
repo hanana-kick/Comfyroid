@@ -6,7 +6,7 @@
     <string name="library_already_added">Added to app</string>
     <string name="library_empty">Add a workflow to the app</string>
     <string name="library_import">Browse server</string>
-    <string name="library_help">Tap + in the server list to keep a copy on this device.</string>
+    <string name="library_help">Tap + on a server workflow, arrange inputs, then save.</string>
     <string name="library_native">Copies on this device</string>
     <string name="library_manage">Manage workflow</string>
     <string name="library_name">Workflow name</string>
@@ -42,4 +42,27 @@
     <string name="flow_imported">Added the workflow to App flows.</string>
     <string name="flow_import_failed">Select a ComfyUI workflow JSON file up to 8 MiB.</string>
     <string name="flow_export_failed">Could not export. Check the destination and layout version.</string>
+    <string name="layout_editor">Edit app flow</string>
+    <string name="flow_edit">Edit</string>
+    <string name="flow_folder">New folder</string>
+    <string name="flow_root">Root</string>
+    <string name="flow_move">Move</string>
+    <string name="flow_here">Move here</string>
+    <string name="flow_local_delete">Delete %1$d copies from this device? Server originals will be kept.</string>
+    <string name="flow_remote_delete">Permanently delete %1$d original workflows from the server?</string>
+    <string name="flow_empty">This folder is empty.</string>
+    <string name="flow_section">Add section</string>
+    <string name="flow_title">Section name</string>
+    <string name="flow_label">Label</string>
+    <string name="flow_default">Default value</string>
+    <string name="flow_hidden">Hidden inputs (%1$d)</string>
+    <string name="flow_hide">Hide input</string>
+    <string name="flow_up">Move up</string>
+    <string name="flow_down">Move down</string>
+    <string name="flow_merge">Merge with previous section</string>
+    <string name="flow_hint">Tap an input to change its label or default. Move it across a heading to change sections.</string>
+    <string name="flow_reset">Use workflow settings</string>
+    <string name="flow_destination">Save to %1$s</string>
+    <string name="flow_failed">Could not finish this operation. Check the name and connection.</string>
+    <string name="flow_apply">Apply</string>
 </resources>

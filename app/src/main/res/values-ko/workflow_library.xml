@@ -6,7 +6,7 @@
     <string name="library_already_added">앱에 추가됨</string>
     <string name="library_empty">앱에 워크플로우를 추가하세요</string>
     <string name="library_import">서버 목록 보기</string>
-    <string name="library_help">서버 목록에서 ＋를 누르면 이 기기에 사본이 저장됩니다.</string>
+    <string name="library_help">서버 목록에서 ＋를 누르고 입력을 배치한 뒤 저장하세요.</string>
     <string name="library_native">이 기기에 저장된 사본</string>
     <string name="library_manage">워크플로우 관리</string>
     <string name="library_name">워크플로우 이름</string>
@@ -42,4 +42,27 @@
     <string name="flow_imported">앱 플로우에 워크플로우를 추가했습니다.</string>
     <string name="flow_import_failed">8 MiB 이하의 ComfyUI 워크플로우 JSON 파일을 선택하세요.</string>
     <string name="flow_export_failed">내보내지 못했습니다. 저장 위치와 배치 버전을 확인하세요.</string>
+    <string name="layout_editor">앱 플로우 편집</string>
+    <string name="flow_edit">편집</string>
+    <string name="flow_folder">폴더 만들기</string>
+    <string name="flow_root">루트</string>
+    <string name="flow_move">이동</string>
+    <string name="flow_here">여기로 이동</string>
+    <string name="flow_local_delete">이 기기에서 앱 사본 %1$d개를 삭제할까요? 서버 원본은 유지됩니다.</string>
+    <string name="flow_remote_delete">서버의 원본 워크플로우 %1$d개를 영구 삭제할까요?</string>
+    <string name="flow_empty">폴더가 비어 있습니다.</string>
+    <string name="flow_section">섹션 추가</string>
+    <string name="flow_title">섹션 이름</string>
+    <string name="flow_label">라벨</string>
+    <string name="flow_default">기본값</string>
+    <string name="flow_hidden">숨긴 입력 (%1$d)</string>
+    <string name="flow_hide">입력 숨기기</string>
+    <string name="flow_up">위로 이동</string>
+    <string name="flow_down">아래로 이동</string>
+    <string name="flow_merge">이전 섹션에 합치기</string>
+    <string name="flow_hint">입력을 눌러 라벨과 기본값을 바꾸세요. 화살표로 섹션 경계를 넘겨 옮길 수 있어요.</string>
+    <string name="flow_reset">워크플로우 설정 사용</string>
+    <string name="flow_destination">저장 위치 · %1$s</string>
+    <string name="flow_failed">작업을 완료하지 못했습니다. 이름과 연결 상태를 확인하세요.</string>
+    <string name="flow_apply">적용</string>
 </resources>
