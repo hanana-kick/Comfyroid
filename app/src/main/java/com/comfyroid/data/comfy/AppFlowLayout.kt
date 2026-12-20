@@ -10,7 +10,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 
 // This namespace belongs to Comfyroid. Leave ComfyUI's linearData and linearMode alone.
 @Serializable
-internal data class AppFlowLayout(val version: Int, val sections: List<AppFlowSection>, val hidden: List<AppFlowField> = emptyList())
+internal data class AppFlowLayout(val version: Int, val sections: List<AppFlowSection>, val hidden: List<AppFlowField> = emptyList(), val name: String? = null)
 
 @Serializable
 internal data class AppFlowSection(val title: String, val fields: List<AppFlowField>)
@@ -20,8 +20,10 @@ internal data class AppFlowField(val nodeId: String, val input: String, val labe
 
 private val layoutJson = Json { ignoreUnknownKeys = true }
 
-internal fun WorkflowDocument.appFlowLayout(): AppFlowLayout? {
-    val extra = json["extra"] as? JsonObject ?: return null
+internal fun WorkflowDocument.appFlowLayout(): AppFlowLayout? = json.appFlowLayout()
+
+internal fun JsonObject.appFlowLayout(): AppFlowLayout? {
+    val extra = this["extra"] as? JsonObject ?: return null
     val layout = (extra["comfyroid"] as? JsonObject)?.get("appFlow") ?: return null
     return try {
         layoutJson.decodeFromJsonElement<AppFlowLayout>(layout).takeIf { it.version == 1 }
@@ -44,8 +46,17 @@ internal fun WorkflowDocument.withAppFlow(layout: AppFlowLayout, replace: Boolea
         requireNotNull(appFlowLayout()) { "Unsupported app flow layout" }
         if (!replace) return json
     }
-    val existing = namespace.optionalObject("appFlow") - "hidden"
+    val existing = namespace.optionalObject("appFlow") - "hidden" - "name"
     val updated = JsonObject(existing + (layoutJson.encodeToJsonElement(layout) as JsonObject))
     val extended = JsonObject(namespace + ("appFlow" to updated))
     return JsonObject(json + ("extra" to JsonObject(extra + ("comfyroid" to extended))))
+}
+
+internal fun WorkflowDocument.withoutAppFlow(): JsonObject {
+    requireNotNull(appFlowLayout()) { "Unsupported app flow layout" }
+    val extra = json.getValue("extra") as JsonObject
+    val namespace = (extra.getValue("comfyroid") as JsonObject) - "appFlow"
+    val remaining = if (namespace.isEmpty()) extra - "comfyroid"
+        else extra + ("comfyroid" to JsonObject(namespace))
+    return JsonObject(json + ("extra" to JsonObject(remaining)))
 }

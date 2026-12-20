@@ -1,7 +1,6 @@
 package com.comfyroid.ui.server
 
 import androidx.compose.runtime.*
-import com.comfyroid.data.AppWorkflow
 import com.comfyroid.data.comfy.AppFlowField
 import com.comfyroid.data.comfy.AppFlowLayout
 import com.comfyroid.data.comfy.AppFlowSection
@@ -14,10 +13,8 @@ internal sealed interface DraftRow {
 internal class FlowDraft(
     val session: WorkflowRun,
     val path: String,
-    val copy: AppWorkflow?,
-    val folder: String,
 ) {
-    var name by mutableStateOf(copy?.name ?: path.substringAfterLast('/').removeSuffix(".json"))
+    var name by mutableStateOf(session.embeddedLayout?.name?.takeIf { it.isNotBlank() } ?: path.substringAfterLast('/').removeSuffix(".json"))
     val rows = mutableStateListOf<DraftRow>()
     var restoreSection = 0
     val hidden = mutableStateListOf<FormField>()

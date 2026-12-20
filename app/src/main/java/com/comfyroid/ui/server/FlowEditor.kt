@@ -40,7 +40,7 @@ internal fun FlowEditor(draft: FlowDraft, busy: Boolean, save: () -> Unit) {
             item {
                 OutlinedTextField(draft.name, { draft.name = it }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
                     label = { Text(stringResource(R.string.library_name)) },
-                    supportingText = { Text(stringResource(R.string.flow_destination, draft.folder.ifEmpty { stringResource(R.string.flow_root) })) })
+                    supportingText = { Text(stringResource(R.string.flow_destination, draft.path)) })
                 Text(stringResource(R.string.flow_hint), Modifier.padding(6.dp, 10.dp),
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }

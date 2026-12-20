@@ -1,136 +1,80 @@
 package com.comfyroid.data
 
-import android.content.Context
+import com.comfyroid.data.comfy.AppFlowLayout
+import com.comfyroid.data.comfy.ComfyApi
 import com.comfyroid.data.comfy.WorkflowDocument
-import com.comfyroid.data.comfy.toWorkflowGraph
-import java.io.BufferedReader
-import java.io.File
+import com.comfyroid.data.comfy.appFlowLayout
+import com.comfyroid.data.comfy.withAppFlow
+import com.comfyroid.data.comfy.withoutAppFlow
 import java.io.IOException
-import java.io.Writer
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.util.UUID
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.JsonObject
 
-@Serializable
-data class AppWorkflow(
-    val id: String,
-    val name: String,
-    val sourcePath: String,
-    val fromFile: Boolean = false,
-    val folder: String = "",
-)
+data class AppWorkflow(val sourcePath: String, val name: String) {
+    val id get() = sourcePath
+}
 
-private val workflowLock = Mutex()
-private val safeId = Regex("[a-zA-Z0-9_-]+")
+internal class WorkflowChanged : IOException()
 
-class AppWorkflowStore(context: Context) {
-    private val app = context.applicationContext
-
-    suspend fun list(server: Server): List<AppWorkflow> = inDirectory(server.id) {
-        entries().sortedWith(compareBy({ it.name.lowercase() }, { it.sourcePath }))
+class AppWorkflowStore(private val api: ComfyApi) {
+    // The server directory only provides filenames. Inspect files in bounded batches.
+    internal suspend fun list(server: Server, paths: List<String>): List<AppWorkflow> = coroutineScope {
+        paths.filterNot { it.endsWith('/') }.chunked(4).flatMap { batch ->
+            batch.map { path ->
+                async {
+                    try {
+                        val layout = api.workflowLayout(server, path) ?: return@async null
+                        val name = layout.name?.takeIf { it.isNotBlank() }
+                            ?: path.substringAfterLast('/').removeSuffix(".json")
+                        AppWorkflow(path, name)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: IllegalArgumentException) {
+                        // A malformed or unrelated JSON document is not an app flow.
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
     }
 
-    suspend fun folders(server: Server): List<String> = inDirectory(server.id) {
-        listFiles().orEmpty().filter { it.extension == "folder" }.map { it.readText() }
+    internal suspend fun add(server: Server, path: String) {
+        val source = api.workflowDocument(server, path)
+        require(source.graph.nodes.isNotEmpty())
+        if (source.appFlowLayout() != null) return
+        // An empty layout inherits all editable fields, including fields added later.
+        val updated = source.withAppFlow(AppFlowLayout(1, emptyList()))
+        replace(server, path, source, updated)
     }
 
-    suspend fun createFolder(server: Server, path: String) = inDirectory(server.id) {
-        if (!isDirectory && !mkdirs()) throw IOException("Cannot create workflow directory")
-        File(this, "${UUID.randomUUID()}.folder").writeText(path)
+    internal suspend fun importFile(server: Server, path: String, source: WorkflowDocument) {
+        api.storeWorkflow(server, path, source.withAppFlow(AppFlowLayout(1, emptyList())), overwrite = false)
     }
 
-    suspend fun save(
+    internal suspend fun read(server: Server, path: String): WorkflowDocument =
+        api.workflowDocument(server, path).also { if (it.appFlowLayout() == null) throw WorkflowChanged() }
+
+    internal suspend fun save(server: Server, path: String, source: WorkflowDocument, layout: AppFlowLayout) {
+        requireNotNull(source.appFlowLayout())
+        replace(server, path, source, source.withAppFlow(layout, replace = true))
+    }
+
+    internal suspend fun remove(server: Server, path: String) {
+        val source = read(server, path)
+        replace(server, path, source, source.withoutAppFlow())
+    }
+
+    private suspend fun replace(
         server: Server,
         path: String,
-        document: WorkflowDocument,
-        folder: String,
-        name: String = path.substringAfterLast('/').removeSuffix(".json"),
-        fromFile: Boolean = false,
-        id: String? = null,
-    ): AppWorkflow = inDirectory(server.id) {
-        require(document.graph.nodes.isNotEmpty()) { "Empty workflow" }
-        val title = name.trim()
-        require(title.isNotBlank() && title.none { it.isISOControl() })
-        val taken = entries().filter { it.folder == folder && it.id != id }.map { it.name }.toSet()
-        var displayName = title
-        var number = 2
-        while (displayName in taken) displayName = "$title (${number++})"
-        val entry = AppWorkflow(id ?: UUID.randomUUID().toString(), displayName, path, fromFile, folder)
-        if (!isDirectory && !mkdirs()) throw IOException("Cannot create workflow directory")
-        fileFor(entry.id).writeEntry(entry) { it.write(document.json.toString()) }
-        entry
-    }
-
-    suspend fun read(server: Server, id: String): WorkflowDocument = inDirectory(server.id) {
-        fileFor(id).bufferedReader().use { reader ->
-            reader.header(id)
-            val root = Json.parseToJsonElement(reader.readText()).jsonObject
-            WorkflowDocument(root.toWorkflowGraph(), root)
-        }
-    }
-
-    suspend fun move(server: Server, id: String, folder: String) = inDirectory(server.id) {
-        val file = fileFor(id)
-        file.bufferedReader().use { reader ->
-            val entry = reader.header(id)
-            file.writeEntry(entry.copy(folder = folder)) { reader.copyTo(it) }
-        }
-    }
-
-    suspend fun remove(server: Server, id: String) = inDirectory(server.id) {
-        Files.delete(fileFor(id).toPath())
-    }
-
-    suspend fun removeAll(serverId: String) = inDirectory(serverId) {
-        if (exists() && !deleteRecursively()) throw IOException("Cannot remove workflow directory")
-    }
-
-    private suspend fun <T> inDirectory(serverId: String, block: File.() -> T): T =
-        withContext(Dispatchers.IO) {
-            require(safeId.matches(serverId))
-            workflowLock.withLock { File(app.filesDir, "app-workflows/$serverId").block() }
-        }
-
-    private fun File.fileFor(id: String): File {
-        require(safeId.matches(id))
-        return File(this, "$id.workflow")
-    }
-
-    // The first JSON line is the list item. Large graphs are read only when opened.
-    private fun File.entries(): List<AppWorkflow> {
-        if (!exists()) return emptyList()
-        val files = listFiles() ?: throw IOException("Cannot list workflows")
-        return files.filter { it.extension == "workflow" }.map { file ->
-            file.bufferedReader().use { it.header(file.nameWithoutExtension) }
-        }
-    }
-
-    private fun BufferedReader.header(id: String): AppWorkflow {
-        val line = readLine() ?: throw IOException("Missing workflow header")
-        val entry = Json.decodeFromString<AppWorkflow>(line)
-        if (entry.id != id) throw IOException("Unexpected workflow ID")
-        return entry
-    }
-
-    // Keep metadata and the complete server snapshot in one atomic replacement.
-    private fun File.writeEntry(entry: AppWorkflow, writeDocument: (Writer) -> Unit) {
-        val temp = File.createTempFile("import-", ".tmp", parentFile)
-        try {
-            temp.bufferedWriter().use { writer ->
-                writer.write(Json.encodeToString(entry))
-                writer.newLine()
-                writeDocument(writer)
-            }
-            Files.move(temp.toPath(), toPath(), StandardCopyOption.ATOMIC_MOVE)
-        } finally {
-            temp.delete()
-        }
+        source: WorkflowDocument,
+        updated: JsonObject,
+    ) {
+        // ComfyUI's userdata API has no atomic compare-and-set. Check immediately before writing.
+        if (api.workflowDocument(server, path).json != source.json) throw WorkflowChanged()
+        api.storeWorkflow(server, path, updated, overwrite = true)
     }
 }

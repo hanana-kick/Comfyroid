@@ -112,6 +112,11 @@ class ComfyApi(
             entries.mapNotNull {
                 val item = it as? JsonObject ?: return@mapNotNull null
                 val name = item["name"]?.stringOrNull() ?: return@mapNotNull null
+                // Some v2 servers return all descendants, with only the basename in name.
+                val full = item["path"].stringOrNull()?.trimEnd('/')
+                if (full != null && full != "workflows/$prefix$name" && full != prefix + name && full != name) {
+                    return@mapNotNull null
+                }
                 when {
                     item["type"]?.stringOrNull() == "directory" -> "$prefix$name/"
                     name.endsWith(".json", true) -> prefix + name
@@ -169,6 +174,11 @@ class ComfyApi(
             root[classType] as? JsonObject ?: JsonObject(emptyMap())
         }
 
+    internal suspend fun workflowLayout(server: Server, path: String) = withContext(Dispatchers.IO) {
+        val file = json.parseToJsonElement(get(workflowUrl(server, path))) as? JsonObject
+        file?.appFlowLayout()
+    }
+
     suspend fun workflowDocument(server: Server, path: String): WorkflowDocument =
         withContext(Dispatchers.IO) {
             val root = json.parseToJsonElement(get(workflowUrl(server, path))).jsonObjectOrNull()
@@ -176,7 +186,19 @@ class ComfyApi(
             WorkflowDocument(root.toWorkflowGraph(), root)
         }
 
-    // Submit a snapshot. The stored workflow is only ever fetched with GET.
+    internal suspend fun storeWorkflow(server: Server, path: String, json: JsonObject, overwrite: Boolean) {
+        require(path.endsWith(".json", true))
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder().url(workflowUrl(server, path) + "?overwrite=$overwrite")
+                .post(json.toString().toRequestBody("application/json".toMediaType())).build()
+            workflowClient.newCall(request).execute().use {
+                if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+            }
+        }
+        if (workflowDocument(server, path).json != json) throw IOException("Workflow verification failed")
+    }
+
+    // Running a workflow only submits a snapshot.
     internal suspend fun enqueue(
         server: Server,
         clientId: String,

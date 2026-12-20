@@ -29,6 +29,14 @@ class WorkflowDirectoryTest {
     }
 
     @Test
+    fun recursiveV2ResponseDoesNotFlattenNestedPaths() = runBlocking {
+        val api = api { """[{"name":"audio","path":"workflows/audio","type":"directory"},
+            {"name":"test.json","path":"workflows/audio/test.json","type":"file"}]""" }
+        assertEquals(listOf("audio/"), api.workflows(server, ""))
+        assertEquals(listOf("audio/test.json"), api.workflows(server, "audio"))
+    }
+
+    @Test
     fun legacyDirectoryOnlyShowsDirectChildren() = runBlocking {
         val api = api { if (it.startsWith("/v2")) "missing" else """["A/a.json","A/b/c.json","A/b/d.json","AB/e.json"]""" }
         assertEquals(listOf("A/a.json", "A/b/"), api.workflows(server, "A"))

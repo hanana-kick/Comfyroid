@@ -55,33 +55,28 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
             vm.clearFileNotice()
         }
     }
-    val local = state.appTab
+    val appTab = state.appTab
     val folder = vm.folder
     val selection = vm.selection
     val moving = vm.moveOrigin != null
-    val busy = state.updatingCopies || (!local && state.isLoading)
+    val busy = state.updatingFlows || state.isLoading
     val colors = MaterialTheme.colorScheme
     if (state.libraryError) ErrorCard(stringResource(R.string.flow_failed), vm::loadWorkflows, stringResource(R.string.library_error_title))
     vm.draft?.let {
         FlowEditor(it, busy) { vm.saveDraft(it) }
         return
     }
-    PrimaryTabRow(selectedTabIndex = if (local) 0 else 1) {
-        Tab(selected = local, enabled = !moving && !state.updatingCopies, onClick = { vm.showAppTab(true) },
-            text = { Text(stringResource(R.string.library_app, state.copies.size)) })
-        Tab(selected = !local, enabled = !moving && !state.updatingCopies, onClick = { vm.showAppTab(false) },
+    PrimaryTabRow(selectedTabIndex = if (appTab) 0 else 1) {
+        Tab(selected = appTab, enabled = !moving && !state.updatingFlows, onClick = { vm.showAppTab(true) },
+            text = { Text(stringResource(R.string.library_app, state.appFlows.size)) })
+        Tab(selected = !appTab, enabled = !moving && !state.updatingFlows, onClick = { vm.showAppTab(false) },
             text = { Text(stringResource(R.string.library_server)) })
     }
-    if (!local && state.error != null) ErrorCard(state.error, vm::loadWorkflows)
-    val appFolder = vm.folderFor(true)
-    val appFolders = (state.folders + state.copies.map { it.folder }).filter {
-        it.isNotEmpty() && it.substringBeforeLast('/', "") == appFolder
-    }.distinct().sorted()
-    val serverFolders = state.items.filter { it.endsWith('/') }.map { it.dropLast(1) }
-    val folders = if (local) appFolders else serverFolders
-    val copies = state.copies.filter { it.folder == appFolder }.associateBy { it.id }
+    if (state.error != null) ErrorCard(state.error, vm::loadWorkflows)
+    val folders = state.items.filter { it.endsWith('/') }.map { it.dropLast(1) }
+    val appFlows = state.appFlows.associateBy { it.id }
     val serverKeys = state.items.filterNot { it.endsWith('/') }
-    val keys = if (local) copies.keys.toList() else serverKeys
+    val keys = if (appTab) appFlows.keys.toList() else serverKeys
     val single = selection?.singleOrNull()
     var dialog by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
@@ -91,7 +86,7 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
             AnimatedContent(
-                targetState = local,
+                targetState = appTab,
                 modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
                     val direction = if (targetState) -1 else 1
@@ -100,16 +95,14 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
                 },
                 label = "Flow tabs",
             ) { appPage ->
-                val pageFolder = vm.folderFor(appPage)
-                val pageFolders = if (appPage) appFolders else serverFolders
-                val pageKeys = if (appPage) copies.keys.toList() else serverKeys
+                val pageKeys = if (appPage) appFlows.keys.toList() else serverKeys
                 val added = state.addedId?.takeIf { appPage && it in pageKeys }
                 val pop = remember(added) { Animatable(if (added == null) 1f else 0f) }
-                key(pageFolder) {
+                key(folder) {
                     val list = rememberLazyListState()
                     LaunchedEffect(added) {
                         if (added != null) {
-                            list.scrollToItem(pageFolders.size + pageKeys.indexOf(added))
+                            list.scrollToItem(folders.size + pageKeys.indexOf(added))
                             delay(225)
                             pop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 380f))
                             vm.consumeAdded(added)
@@ -117,7 +110,7 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
                     }
                     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = navigationBarsContentPadding(top = 10.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(pageFolders) { path ->
+                        items(folders) { path ->
                             Surface(onClick = { vm.enterFolder(path) }, enabled = !busy && (selection == null || moving),
                                 color = colors.secondaryContainer, shape = MaterialTheme.shapes.large) {
                                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -128,26 +121,28 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
                             }
                         }
                         if (!moving) items(pageKeys, key = { it }) { id ->
-                            val copy = if (appPage) copies[id] else null
+                            val flow = if (appPage) appFlows[id] else null
                             val selected = selection?.contains(id) == true
                             Surface(modifier = if (id != added) Modifier else Modifier.graphicsLayer {
                                 scaleX = pop.value
                                 scaleY = pop.value
                                 alpha = pop.value.coerceIn(0f, 1f)
                             }, onClick = {
-                                if (selection == null) onOpen(copy?.sourcePath ?: id, copy?.id)
+                                if (selection == null) onOpen(flow?.sourcePath ?: id, flow?.id)
                                 else vm.selection = if (selected) selection - id else selection + id
                             }, enabled = !busy, shape = MaterialTheme.shapes.large,
                                 color = if (selected) colors.primaryContainer else colors.surfaceContainerLow) {
                                 Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 16.dp, end = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     Icon(painterResource(R.drawable.ic_workflow), null, tint = colors.primary)
-                                    Text(copy?.name ?: id.substringAfterLast('/').removeSuffix(".json"),
+                                    Text(flow?.name ?: id.substringAfterLast('/').removeSuffix(".json"),
                                         Modifier.weight(1f).padding(12.dp), maxLines = 3, overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.titleSmall)
                                     when {
                                         selection != null -> Checkbox(selected, null, Modifier.padding(12.dp))
                                         appPage -> Icon(Icons.Default.KeyboardArrowRight, null, Modifier.padding(10.dp))
+                                        id in appFlows -> Icon(Icons.Default.Check, stringResource(R.string.library_already_added),
+                                            Modifier.padding(10.dp), tint = colors.primary)
                                         else -> IconButton({ vm.importServerFlow(id) }, enabled = !busy) {
                                             Icon(Icons.Default.Add, stringResource(R.string.library_add), tint = colors.primary)
                                         }
@@ -155,7 +150,7 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
                                 }
                             }
                         }
-                        if (!busy && pageFolders.isEmpty() && (moving || pageKeys.isEmpty()) && (appPage || state.error == null)) item {
+                        if (!busy && folders.isEmpty() && (moving || pageKeys.isEmpty()) && state.error == null) item {
                             Column(Modifier.fillParentMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center) {
                                 if (appPage && !moving) {
@@ -192,12 +187,12 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
                 when {
                     moving -> {
                         TextButton(vm::cancelMove, enabled = !busy) { Text(stringResource(R.string.cancel)) }
-                        Button({ vm.manageSelection() }, enabled = !busy && folder != vm.moveOrigin && (local || state.error == null)) {
+                        Button({ vm.manageSelection() }, enabled = !busy && folder != vm.moveOrigin && state.error == null) {
                             Text(stringResource(R.string.flow_here))
                         }
                     }
                     selection == null -> {
-                        if (local) TextButton({ importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy) {
+                        if (appTab) TextButton({ importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy) {
                             Text(stringResource(R.string.flow_import))
                         }
                         IconButton({ vm.selection = emptySet() }, enabled = !busy && keys.isNotEmpty()) {
@@ -210,17 +205,17 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
                         IconButton({ vm.moveOrigin = folder }, enabled = !busy && selection.isNotEmpty()) {
                             Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.flow_move))
                         }
-                        if (local) IconButton({
+                        if (appTab) IconButton({
                             exportId = single
-                            exporter.launch(copies.getValue(single!!).name + ".json")
+                            exporter.launch(appFlows.getValue(single!!).name + ".json")
                         }, enabled = !busy && single != null) {
                             Icon(painterResource(R.drawable.ic_download), stringResource(R.string.flow_export))
                         }
                         IconButton({
-                            if (local) copies.getValue(single!!).let { vm.editLayout(it) }
+                            if (appTab) vm.editLayout(single!!)
                             else dialog = R.string.library_rename
                         }, enabled = !busy && single != null) {
-                            Icon(Icons.Default.Edit, stringResource(if (local) R.string.flow_edit else R.string.library_rename))
+                            Icon(Icons.Default.Edit, stringResource(if (appTab) R.string.flow_edit else R.string.library_rename))
                         }
                         IconButton({ dialog = R.string.delete }, enabled = !busy && selection.isNotEmpty()) {
                             Icon(Icons.Default.Delete, stringResource(R.string.delete))
@@ -232,9 +227,9 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
     }
     if (dialog == R.string.delete && selection != null) {
         AlertDialog(onDismissRequest = { dialog = 0 }, title = {
-            Text(stringResource(if (local) R.string.flow_local_delete else R.string.flow_remote_delete, selection.size))
+            Text(stringResource(if (appTab) R.string.flow_remove_settings else R.string.flow_remote_delete, selection.size))
         }, text = {
-            Text(selection.joinToString("\n") { copies[it]?.name ?: it }, Modifier.verticalScroll(rememberScrollState()))
+            Text(selection.joinToString("\n") { if (appTab) appFlows[it]?.name ?: it else it }, Modifier.verticalScroll(rememberScrollState()))
         }, confirmButton = {
             TextButton({ dialog = 0; vm.manageSelection(delete = true) }) { Text(stringResource(R.string.delete), color = colors.error) }
         }, dismissButton = { TextButton({ dialog = 0 }) { Text(stringResource(R.string.cancel)) } })

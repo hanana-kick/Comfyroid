@@ -22,13 +22,11 @@ import com.comfyroid.data.comfy.ComfyImage
 import com.comfyroid.data.comfy.HistoryEntry
 import com.comfyroid.data.comfy.ImageEdits
 import com.comfyroid.data.comfy.QueueSnapshot
-import com.comfyroid.data.comfy.appFlowLayout
 import com.comfyroid.data.comfy.downloadImage
-import com.comfyroid.data.comfy.withAppFlow
+import com.comfyroid.data.WorkflowChanged
 import com.comfyroid.data.comfy.writeImage
 import com.comfyroid.data.readWorkflowFile
 import com.comfyroid.data.writeWorkflowFile
-import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -50,13 +48,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 data class WorkflowsUiState(
     val isLoading: Boolean = false,
-    val folders: List<String> = emptyList(),
     val error: String? = null,
     val items: List<String> = emptyList(),
-    val copies: List<AppWorkflow> = emptyList(),
+    val appFlows: List<AppWorkflow> = emptyList(),
     val appTab: Boolean = true,
     val addedId: String? = null,
-    val updatingCopies: Boolean = false,
+    val updatingFlows: Boolean = false,
     val libraryError: Boolean = false,
     val fileNotice: Int? = null,
     val selectedAppId: String? = null,
@@ -210,25 +207,20 @@ class ServerViewModel(
         private set
     internal var selection by mutableStateOf<Set<String>?>(null)
     internal var moveOrigin by mutableStateOf<String?>(null)
-    private var localFolder by mutableStateOf("")
-    private var remoteFolder by mutableStateOf("")
-    internal fun folderFor(local: Boolean) = if (local) localFolder else remoteFolder
-    internal val folder get() = folderFor(_uiState.value.workflows.appTab)
+    internal var folder by mutableStateOf("")
+        private set
 
     fun showAppTab(enabled: Boolean) {
         if (_uiState.value.workflows.appTab == enabled && selection == null) return
         selection = null
         moveOrigin = null
         _uiState.update { it.copy(workflows = it.workflows.copy(appTab = enabled, addedId = null, libraryError = false)) }
-        if (!enabled) fetchDirectory()
     }
 
     fun enterFolder(path: String) {
         if (moveOrigin == null) selection = null
-        if (_uiState.value.workflows.appTab) localFolder = path else {
-            remoteFolder = path
-            fetchDirectory()
-        }
+        folder = path
+        fetchDirectory()
     }
 
     fun cancelMove() {
@@ -239,7 +231,7 @@ class ServerViewModel(
 
     fun libraryBack(): Boolean {
         when {
-            _uiState.value.workflows.updatingCopies -> return true
+            _uiState.value.workflows.updatingFlows -> return true
             draft != null -> draft = null
             selection != null && moveOrigin == null -> selection = null
             folder.isNotEmpty() -> enterFolder(folder.substringBeforeLast('/', ""))
@@ -249,149 +241,135 @@ class ServerViewModel(
         return true
     }
 
-    internal fun importServerFlow(path: String) = updateCopies {
-        val saved = library.save(server, path, api.workflowDocument(server, path), localFolder)
-        val copies = library.list(server)
-        _uiState.update { it.copy(workflows = it.workflows.copy(appTab = true, copies = copies, addedId = saved.id)) }
+    internal fun importServerFlow(path: String) = updateFlows {
+        library.add(server, path)
+        _uiState.update { it.copy(workflows = it.workflows.copy(appTab = true, addedId = path)) }
+        fetchDirectory()
     }
 
     internal fun consumeAdded(id: String) {
         _uiState.update { if (it.workflows.addedId == id) it.copy(workflows = it.workflows.copy(addedId = null)) else it }
     }
 
-    internal fun editLayout(copy: AppWorkflow, fromRun: Boolean = false) = updateCopies(failure = R.string.flow_failed) {
-        val source = library.read(server, copy.id)
+    internal fun editLayout(path: String, fromRun: Boolean = false) = updateFlows(failure = R.string.flow_failed) {
+        val source = library.read(server, path)
         val run = WorkflowRun(server, api, viewModelScope, source)
         run.prepareForm()
-        if (fromRun && _uiState.value.workflows.selectedAppId != copy.id) return@updateCopies
+        if (fromRun && _uiState.value.workflows.selectedAppId != path) return@updateFlows
         if (run.incompleteForm) {
             _uiState.update { it.copy(workflows = it.workflows.copy(fileNotice = R.string.form_unavailable)) }
         } else {
-            draft = FlowDraft(run, copy.sourcePath, copy, copy.folder)
+            draft = FlowDraft(run, path)
         }
     }
 
-    internal fun saveDraft(editor: FlowDraft) = updateCopies(failure = R.string.flow_failed) {
+    internal fun saveDraft(editor: FlowDraft) = updateFlows(failure = R.string.flow_failed) {
         val source = editor.session.document
-        val updated = source.copy(json = source.withAppFlow(editor.layout(), replace = true))
-        val saved = library.save(server, editor.path, updated, editor.folder, editor.name,
-            editor.copy?.fromFile ?: false, editor.copy?.id)
-        if (_uiState.value.workflows.selectedAppId == saved.id) openWorkflow(saved.sourcePath, saved.id)
+        library.save(server, editor.path, source, editor.layout().copy(name = editor.name.trim()))
+        if (_uiState.value.workflows.selectedAppId == editor.path) openWorkflow(editor.path, editor.path)
         draft = null
-        localFolder = saved.folder
         showAppTab(true)
+        fetchDirectory()
     }
 
-    fun createFolder(name: String) = updateCopies {
-        val path = folder.child(name)
-        if (_uiState.value.workflows.appTab) library.createFolder(server, path)
-        else {
-            api.createWorkflowFolder(server, path)
-            fetchDirectory()
-        }
+    fun createFolder(name: String) = updateFlows {
+        api.createWorkflowFolder(server, folder.child(name))
+        fetchDirectory()
     }
 
-    fun manageSelection(delete: Boolean = false, rename: String? = null) = updateCopies {
+    fun manageSelection(delete: Boolean = false, rename: String? = null) = updateFlows {
         val state = _uiState.value.workflows
         val ids = selection.orEmpty()
         try {
             for (id in ids) {
-                if (state.appTab) {
-                    if (delete) library.remove(server, id) else library.move(server, id, folder)
-                    if (delete && id == state.selectedAppId) dismissWorkflow()
-                } else {
-                    require(id.substringBeforeLast('/', "") == (moveOrigin ?: remoteFolder))
-                    if (delete) api.deleteWorkflow(server, id) else {
+                require(id.substringBeforeLast('/', "") == (moveOrigin ?: folder))
+                when {
+                    delete && state.appTab -> library.remove(server, id)
+                    delete -> api.deleteWorkflow(server, id)
+                    else -> {
                         val file = rename?.let { it.removeSuffix(".json") + ".json" } ?: id.substringAfterLast('/')
-                        api.moveWorkflow(server, id, remoteFolder.child(file))
+                        api.moveWorkflow(server, id, folder.child(file))
                     }
-                    if (state.selectedAppId == null && id == state.selectedPath) dismissWorkflow()
                 }
+                if (id == state.selectedPath) dismissWorkflow()
             }
         } finally {
             moveOrigin = null
             selection = null
-            if (!state.appTab) fetchDirectory()
+            fetchDirectory()
         }
     }
 
-    fun importFile(resolver: ContentResolver, uri: Uri) = updateCopies(
+    fun importFile(resolver: ContentResolver, uri: Uri) = updateFlows(
         success = R.string.flow_imported, failure = R.string.flow_import_failed,
     ) {
         val (name, document) = readWorkflowFile(resolver, uri)
-        library.save(server, name, document, localFolder, fromFile = true)
+        val path = folder.child(name)
+        library.importFile(server, path, document)
+        _uiState.update { it.copy(workflows = it.workflows.copy(addedId = path)) }
+        fetchDirectory()
     }
 
-    fun exportFile(resolver: ContentResolver, id: String, uri: Uri) = updateCopies(
+    fun exportFile(resolver: ContentResolver, id: String, uri: Uri) = updateFlows(
         success = R.string.flow_exported, failure = R.string.flow_export_failed,
     ) {
-        // Start from the stored snapshot, never a prompt with unsaved values from a run.
-        val source = library.read(server, id)
-        val json = if (source.appFlowLayout() != null) source.json else {
-            val form = WorkflowRun(server, api, viewModelScope, source)
-            form.prepareForm()
-            source.withAppFlow(form.currentLayout())
-        }
-        writeWorkflowFile(resolver, uri, json)
+        writeWorkflowFile(resolver, uri, library.read(server, id).json)
     }
 
     fun clearFileNotice() {
         _uiState.update { it.copy(workflows = it.workflows.copy(fileNotice = null)) }
     }
 
-    private fun updateCopies(
+    private fun updateFlows(
         success: Int? = null,
         failure: Int? = null,
         action: suspend () -> Unit,
     ) {
-        if (_uiState.value.workflows.updatingCopies) return
+        if (_uiState.value.workflows.updatingFlows) return
         _uiState.update {
             it.copy(workflows = it.workflows.copy(
-                updatingCopies = true, libraryError = false,
+                updatingFlows = true, libraryError = false,
             ))
         }
         viewModelScope.launch {
             try {
                 action()
-                val copies = library.list(server)
-                val folders = library.folders(server)
                 _uiState.update {
                     it.copy(workflows = it.workflows.copy(
-                        copies = copies,
-                        fileNotice = success ?: it.workflows.fileNotice,
-                        folders = folders,
-                        updatingCopies = false,
+                        fileNotice = success ?: it.workflows.fileNotice, updatingFlows = false,
                     ))
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
-                val remaining = runCatching { library.list(server) }.getOrNull()
+            } catch (error: Exception) {
+                val notice = if (error is WorkflowChanged) R.string.flow_changed else failure
                 _uiState.update {
                     it.copy(workflows = it.workflows.copy(
-                        copies = remaining ?: it.workflows.copies,
-                        updatingCopies = false, libraryError = failure == null, fileNotice = failure,
+                        updatingFlows = false, libraryError = notice == null, fileNotice = notice,
                     ))
                 }
             }
         }
     }
 
-    fun loadWorkflows() {
-        updateCopies {}
-        if (!_uiState.value.workflows.appTab) fetchDirectory()
-    }
+    fun loadWorkflows() = fetchDirectory()
 
     private var directoryJob: Job? = null
 
     private fun fetchDirectory() {
         directoryJob?.cancel()
+        val path = folder
         directoryJob = viewModelScope.launch {
-            _uiState.update { it.copy(workflows = it.workflows.copy(isLoading = true, items = emptyList(), error = null)) }
+            _uiState.update { it.copy(workflows = it.workflows.copy(
+                isLoading = true, items = emptyList(), appFlows = emptyList(), error = null, libraryError = false,
+            )) }
             try {
-                val items = api.workflows(server, remoteFolder)
+                val items = api.workflows(server, path)
                 ensureActive()
-                _uiState.update { it.copy(workflows = it.workflows.copy(isLoading = false, items = items)) }
+                _uiState.update { it.copy(workflows = it.workflows.copy(items = items)) }
+                val flows = library.list(server, items)
+                ensureActive()
+                _uiState.update { it.copy(workflows = it.workflows.copy(isLoading = false, appFlows = flows)) }
             } catch (error: Exception) {
                 ensureActive()
                 _uiState.update { it.copy(workflows = it.workflows.copy(isLoading = false, error = error.message)) }

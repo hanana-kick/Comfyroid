@@ -51,7 +51,7 @@ class WorkflowFormTest {
         val api = api("Song" to """{"title":["STRING"],"artist":["STRING"],"genre":["STRING"]}""")
         val run = WorkflowRun(server, api, this, source)
         run.prepareForm()
-        val draft = FlowDraft(run, "song.json", null, "audio")
+        val draft = FlowDraft(run, "song.json")
         val title = (draft.rows[1] as DraftRow.Input).field
         assertEquals("Song title", title.input.label)
         run.change(title.node, title.index, "Custom")
@@ -67,7 +67,7 @@ class WorkflowFormTest {
         assertEquals(listOf("Song", "Credits"), reopened.formSections().map { it.title })
         assertEquals(listOf("genre", "artist"), reopened.formSections().flatMap { it.fields }.map { it.input.name })
         assertEquals("Custom", reopened.value(reopened.formNodes.single(), 0))
-        val edit = FlowDraft(reopened, "song.json", null, "")
+        val edit = FlowDraft(reopened, "song.json")
         edit.restore(edit.hidden.single(), 0)
         val result = document(saved.withAppFlow(edit.layout(), replace = true).toString())
         val layout = requireNotNull(result.appFlowLayout())

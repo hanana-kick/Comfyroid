@@ -229,7 +229,7 @@ fun ServerScreen(
         label = "Center toolbar",
     ) { visible -> if (visible) 0.dp else (RunButtonSize + ToolbarGap) / 2 }
 
-    val activeCopy = state.workflows.copies.find { it.id == selectedAppId }
+    val appTitle = selectedAppId?.let { session?.embeddedLayout?.name?.takeIf(String::isNotBlank) }
     val editor = viewModel.draft?.takeIf { destination == ServerSection.Nodes }
     if (destination == ServerSection.Nodes) {
         val context = androidx.compose.ui.platform.LocalContext.current
@@ -275,15 +275,15 @@ fun ServerScreen(
                 onBack = ::navigateBack,
                 title = {
                     if (editor != null) Text(stringResource(R.string.layout_editor))
-                    else ServerTitle(server, activeCopy?.name ?: selectedWorkflowPath?.substringAfterLast('/')?.removeSuffix(".json"))
+                    else ServerTitle(server, appTitle ?: selectedWorkflowPath?.substringAfterLast('/')?.removeSuffix(".json"))
                 },
                 actions = {
-                    if (activeCopy != null && editor == null) {
+                    if (selectedAppId != null && session != null && editor == null) {
                         IconButton(
-                            enabled = !state.workflows.updatingCopies && session?.submitting != true && session?.uploading != true,
-                            onClick = { viewModel.editLayout(activeCopy, fromRun = true) },
+                            enabled = !state.workflows.updatingFlows && !session.submitting && !session.uploading,
+                            onClick = { viewModel.editLayout(selectedAppId, fromRun = true) },
                         ) {
-                            if (state.workflows.updatingCopies) LoadingIndicator(Modifier.size(24.dp))
+                            if (state.workflows.updatingFlows) LoadingIndicator(Modifier.size(24.dp))
                             else Icon(Icons.Filled.Edit, stringResource(R.string.flow_edit))
                         }
                     }
@@ -292,7 +292,7 @@ fun ServerScreen(
                 onRetry = viewModel::refresh,
             ) {
                 if (editor != null) {
-                    FlowEditor(editor, state.workflows.updatingCopies) { viewModel.saveDraft(editor) }
+                    FlowEditor(editor, state.workflows.updatingFlows) { viewModel.saveDraft(editor) }
                 } else nodeState.SaveableStateProvider(ServerSection.Nodes) {
                     NodesContent(
                         workflows = state.workflows,
@@ -329,7 +329,7 @@ fun ServerScreen(
                             state = state.workflows,
                             vm = viewModel,
                             onOpen = { path, appId ->
-                                if (path != selectedWorkflowPath || appId != selectedAppId || state.workflows.detailError != null) {
+                                if (path != selectedWorkflowPath || appId != null || selectedAppId != null || state.workflows.detailError != null) {
                                     nodeState.removeState(ServerSection.Nodes)
                                     viewModel.openWorkflow(path, appId)
                                 }
