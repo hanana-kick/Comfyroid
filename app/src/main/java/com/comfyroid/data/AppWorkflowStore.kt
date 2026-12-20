@@ -19,7 +19,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 
 @Serializable
-data class AppWorkflow(val id: String, val name: String, val sourcePath: String)
+data class AppWorkflow(
+    val id: String,
+    val name: String,
+    val sourcePath: String,
+    val fromFile: Boolean = false,
+)
 
 private val workflowLock = Mutex()
 private val safeId = Regex("[a-zA-Z0-9_-]+")
@@ -31,19 +36,27 @@ class AppWorkflowStore(context: Context) {
         entries().sortedWith(compareBy({ it.name.lowercase() }, { it.sourcePath }))
     }
 
-    suspend fun add(server: Server, path: String, document: WorkflowDocument): AppWorkflow =
-        inDirectory(server.id) {
-            require(path.none { it == '\\' || it.isISOControl() })
-            require(path.split('/').all { it.isNotBlank() && it != "." && it != ".." })
-            require(document.graph.nodes.isNotEmpty()) { "Empty workflow" }
-            require(entries().none { it.sourcePath == path }) { "Workflow already imported" }
-            val filename = path.substringAfterLast('/')
-            val name = filename.removeSuffix(".json").trim().ifBlank { filename }
-            val entry = AppWorkflow(UUID.randomUUID().toString(), name, path)
-            if (!isDirectory && !mkdirs()) throw IOException("Cannot create workflow directory")
-            fileFor(entry.id).writeEntry(entry) { it.write(document.json.toString()) }
-            entry
-        }
+    suspend fun add(
+        server: Server,
+        path: String,
+        document: WorkflowDocument,
+        fromFile: Boolean = false,
+    ): AppWorkflow = inDirectory(server.id) {
+        require(path.none { it == '\\' || it.isISOControl() })
+        require(path.split('/').all { it.isNotBlank() && it != "." && it != ".." })
+        require(document.graph.nodes.isNotEmpty()) { "Empty workflow" }
+        val saved = entries()
+        require(fromFile || saved.none { !it.fromFile && it.sourcePath == path }) { "Workflow already imported" }
+        val filename = path.substringAfterLast('/')
+        val base = filename.removeSuffix(".json").trim().ifBlank { filename }
+        var name = base
+        var number = 2
+        while (fromFile && saved.any { it.name == name }) name = "$base (${number++})"
+        val entry = AppWorkflow(UUID.randomUUID().toString(), name, path, fromFile)
+        if (!isDirectory && !mkdirs()) throw IOException("Cannot create workflow directory")
+        fileFor(entry.id).writeEntry(entry) { it.write(document.json.toString()) }
+        entry
+    }
 
     suspend fun read(server: Server, id: String): WorkflowDocument = inDirectory(server.id) {
         fileFor(id).bufferedReader().use { reader ->

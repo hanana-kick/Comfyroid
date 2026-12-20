@@ -301,6 +301,9 @@ fun ServerScreen(
                             onRemove = viewModel::removeWorkflow,
                             onRename = viewModel::renameWorkflow,
                             onRefreshCopies = viewModel::refreshCopies,
+                            onImportFile = viewModel::importFile,
+                            onExportFile = viewModel::exportFile,
+                            onFileNoticeShown = viewModel::clearFileNotice,
                             onOpen = { path, appId ->
                                 if (path != selectedWorkflowPath || appId != selectedAppId || state.workflows.detailError != null) {
                                     nodeState.removeState(ServerSection.Nodes)

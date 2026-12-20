@@ -1,5 +1,6 @@
 package com.comfyroid.ui.server
 
+import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -10,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.comfyroid.ComfyroidApplication
+import com.comfyroid.R
 import com.comfyroid.data.AppWorkflow
 import com.comfyroid.data.AppWorkflowStore
 import com.comfyroid.data.Server
@@ -19,9 +21,13 @@ import com.comfyroid.data.comfy.ComfyImage
 import com.comfyroid.data.comfy.HistoryEntry
 import com.comfyroid.data.comfy.ImageEdits
 import com.comfyroid.data.comfy.QueueSnapshot
+import com.comfyroid.data.comfy.appFlowLayout
 import com.comfyroid.data.comfy.downloadImage
+import com.comfyroid.data.comfy.withAppFlow
 import com.comfyroid.data.comfy.withImageEdit
 import com.comfyroid.data.comfy.writeImage
+import com.comfyroid.data.readWorkflowFile
+import com.comfyroid.data.writeWorkflowFile
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -52,6 +58,7 @@ data class WorkflowsUiState(
     val updatingCopies: Boolean = false,
     val addingPath: String? = null,
     val libraryError: Boolean = false,
+    val fileNotice: Int? = null,
     val selectedAppId: String? = null,
     val selectedPath: String? = null,
     val session: WorkflowRun? = null,
@@ -229,6 +236,30 @@ class ServerViewModel(
         library.add(server, path, api.workflowDocument(server, path))
     }
 
+    fun importFile(resolver: ContentResolver, uri: Uri) = updateCopies(
+        success = R.string.flow_imported, failure = R.string.flow_import_failed,
+    ) {
+        val (name, document) = readWorkflowFile(resolver, uri)
+        library.add(server, name, document, fromFile = true)
+    }
+
+    fun exportFile(resolver: ContentResolver, id: String, uri: Uri) = updateCopies(
+        success = R.string.flow_exported, failure = R.string.flow_export_failed,
+    ) {
+        // Start from the stored snapshot, never a prompt with unsaved values from a run.
+        val source = library.read(server, id)
+        val json = if (source.appFlowLayout() != null) source.json else {
+            val form = WorkflowRun(server, api, viewModelScope, source)
+            form.prepareForm()
+            source.withAppFlow(form.currentLayout())
+        }
+        writeWorkflowFile(resolver, uri, json)
+    }
+
+    fun clearFileNotice() {
+        _uiState.update { it.copy(workflows = it.workflows.copy(fileNotice = null)) }
+    }
+
     fun renameWorkflow(id: String, name: String) = updateCopies {
         library.rename(server, id, name)
     }
@@ -240,7 +271,12 @@ class ServerViewModel(
 
     fun refreshCopies() = updateCopies {}
 
-    private fun updateCopies(addingPath: String? = null, action: suspend () -> Unit) {
+    private fun updateCopies(
+        addingPath: String? = null,
+        success: Int? = null,
+        failure: Int? = null,
+        action: suspend () -> Unit,
+    ) {
         if (_uiState.value.workflows.updatingCopies) return
         _uiState.update {
             it.copy(workflows = it.workflows.copy(
@@ -254,6 +290,7 @@ class ServerViewModel(
                 _uiState.update {
                     it.copy(workflows = it.workflows.copy(
                         copies = copies,
+                        fileNotice = success ?: it.workflows.fileNotice,
                         appTab = addingPath != null || it.workflows.appTab,
                         updatingCopies = false,
                         addingPath = null,
@@ -264,7 +301,7 @@ class ServerViewModel(
             } catch (_: Exception) {
                 _uiState.update {
                     it.copy(workflows = it.workflows.copy(
-                        updatingCopies = false, addingPath = null, libraryError = true,
+                        updatingCopies = false, addingPath = null, libraryError = failure == null, fileNotice = failure,
                     ))
                 }
             }

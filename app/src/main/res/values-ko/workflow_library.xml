@@ -7,7 +7,7 @@
     <string name="library_empty">앱에 워크플로우를 추가하세요</string>
     <string name="library_import">서버 목록 보기</string>
     <string name="library_help">서버 목록에서 ＋를 누르면 이 기기에 사본이 저장됩니다.</string>
-    <string name="library_native">앱에서 입력한 값은 서버 원본에 저장되지 않습니다.</string>
+    <string name="library_native">이 기기에 저장된 사본</string>
     <string name="library_manage">워크플로우 관리</string>
     <string name="library_name">워크플로우 이름</string>
     <string name="library_rename">이름 변경</string>
@@ -36,4 +36,10 @@
     <string name="library_error_title">워크플로우 관리 오류</string>
     <string name="library_remove_server">‘%1$s’ 서버를 삭제할까요?</string>
     <string name="library_remove_server_body">이 기기에 저장된 해당 서버의 워크플로우 사본도 삭제됩니다. 서버 원본은 유지됩니다.</string>
+    <string name="flow_import">JSON 가져오기</string>
+    <string name="flow_export">배치 포함 내보내기</string>
+    <string name="flow_exported">앱 플로우 배치가 포함된 워크플로우를 내보냈습니다.</string>
+    <string name="flow_imported">앱 플로우에 워크플로우를 추가했습니다.</string>
+    <string name="flow_import_failed">8 MiB 이하의 ComfyUI 워크플로우 JSON 파일을 선택하세요.</string>
+    <string name="flow_export_failed">내보내지 못했습니다. 저장 위치와 배치 버전을 확인하세요.</string>
 </resources>

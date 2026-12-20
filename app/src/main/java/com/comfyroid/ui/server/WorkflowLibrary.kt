@@ -1,5 +1,10 @@
 package com.comfyroid.ui.server
 
+import android.content.ContentResolver
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +28,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
@@ -31,6 +37,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -57,8 +65,28 @@ internal fun WorkflowLibrary(
     onRename: (String, String) -> Unit,
     onRemove: (String) -> Unit,
     onRefreshCopies: () -> Unit,
+    onImportFile: (ContentResolver, Uri) -> Unit,
+    onExportFile: (ContentResolver, String, Uri) -> Unit,
+    onFileNoticeShown: () -> Unit,
     onRetry: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val resolver = context.applicationContext.contentResolver
+    var exportId by rememberSaveable { mutableStateOf<String?>(null) }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImportFile(resolver, uri)
+    }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val id = exportId
+        exportId = null
+        if (id != null && uri != null) onExportFile(resolver, id, uri)
+    }
+    state.fileNotice?.let { message ->
+        LaunchedEffect(message) {
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            onFileNoticeShown()
+        }
+    }
     val local = state.appTab
     val colors = MaterialTheme.colorScheme
     PrimaryTabRow(selectedTabIndex = if (local) 0 else 1) {
@@ -67,12 +95,24 @@ internal fun WorkflowLibrary(
         })
         Tab(selected = !local, onClick = { onTab(false) }, text = { Text(stringResource(R.string.library_server)) })
     }
+    if (local && state.updatingCopies && state.copies.isNotEmpty()) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
     if (state.libraryError) {
         ErrorCard(
             message = stringResource(R.string.library_error),
             title = stringResource(R.string.library_error_title),
             onRetry = onRefreshCopies,
         )
+    }
+    val importButton: @Composable () -> Unit = {
+        TextButton(
+            onClick = { importer.launch(arrayOf("application/json", "text/json", "text/plain", "application/octet-stream")) },
+            enabled = !state.updatingCopies,
+        ) {
+            Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+            Text(stringResource(R.string.flow_import), Modifier.padding(start = 4.dp))
+        }
     }
     when {
         local && state.copies.isEmpty() && state.updatingCopies -> LoadingState()
@@ -90,21 +130,32 @@ internal fun WorkflowLibrary(
                 textAlign = TextAlign.Center,
             )
             Button(onClick = { onTab(false) }) { Text(stringResource(R.string.library_import)) }
+            importButton()
         }
         local -> LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = navigationBarsContentPadding(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item { LibraryHint(R.string.library_native) }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LibraryHint(R.string.library_native, Modifier.weight(1f))
+                    importButton()
+                }
+            }
             items(state.copies, key = { it.id }) { copy ->
                 WorkflowRow(
                     title = copy.name,
-                    subtitle = copy.sourcePath.removeSuffix(".json").takeIf { it != copy.name },
+                    subtitle = if (copy.fromFile) copy.sourcePath else
+                        copy.sourcePath.removeSuffix(".json").takeIf { it != copy.name },
                     selected = state.selectedAppId == copy.id,
                     onOpen = { onOpen(copy.sourcePath, copy.id) },
                 ) {
-                    CopyMenu(copy, !state.updatingCopies, onRename, onRemove)
+                    CopyMenu(copy, !state.updatingCopies, onRename, onRemove) {
+                        exportId = copy.id
+                        val name = copy.name.replace('/', '_').replace('\\', '_').removeSuffix(".appflow")
+                        exporter.launch("$name.appflow.json")
+                    }
                 }
             }
         }
@@ -115,7 +166,7 @@ internal fun WorkflowLibrary(
             body = stringResource(R.string.workflows_empty_body),
         )
         else -> {
-            val imported = remember(state.copies) { state.copies.associateBy { it.sourcePath } }
+            val imported = remember(state.copies) { state.copies.filterNot { it.fromFile }.associateBy { it.sourcePath } }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = navigationBarsContentPadding(top = 4.dp),
@@ -207,6 +258,7 @@ private fun CopyMenu(
     enabled: Boolean,
     onRename: (String, String) -> Unit,
     onRemove: (String) -> Unit,
+    onExport: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     var dialog by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -215,6 +267,10 @@ private fun CopyMenu(
             Icon(Icons.Filled.MoreVert, stringResource(R.string.library_manage))
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.flow_export)) }, onClick = {
+                menu = false
+                onExport()
+            })
             for (action in listOf(R.string.library_rename, R.string.library_remove)) {
                 DropdownMenuItem(text = { Text(stringResource(action)) }, onClick = {
                     menu = false
