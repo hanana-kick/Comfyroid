@@ -17,6 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,7 +35,7 @@ import com.comfyroid.ui.navigationBarsContentPadding
 
 internal fun String.child(name: String) = if (isEmpty()) name else "$this/$name"
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpen: (String, String?) -> Unit) {
     val context = LocalContext.current
@@ -157,8 +159,22 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
                         Column(Modifier.fillParentMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center) {
                             if (appPage && !moving) {
-                                Text(stringResource(R.string.library_empty), style = MaterialTheme.typography.titleMedium)
-                                Text(stringResource(R.string.library_help), Modifier.padding(vertical = 12.dp))
+                                Surface(
+                                    shape = MaterialShapes.Cookie9Sided.toShape(),
+                                    color = colors.primaryContainer,
+                                    modifier = Modifier.size(112.dp),
+                                    onClick = { vm.showAppTab(false) },
+                                ) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.library_import),
+                                            Modifier.size(52.dp), tint = colors.onPrimaryContainer)
+                                    }
+                                }
+                                Text(stringResource(R.string.library_empty), Modifier.padding(top = 16.dp),
+                                    style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+                                Text(stringResource(R.string.library_help), Modifier.padding(vertical = 16.dp),
+                                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                                    textAlign = TextAlign.Center)
                                 Button({ vm.showAppTab(false) }) { Text(stringResource(R.string.library_import)) }
                             } else Text(stringResource(R.string.flow_empty))
                         }
