@@ -25,7 +25,6 @@ import com.comfyroid.data.comfy.QueueSnapshot
 import com.comfyroid.data.comfy.appFlowLayout
 import com.comfyroid.data.comfy.downloadImage
 import com.comfyroid.data.comfy.withAppFlow
-import com.comfyroid.data.comfy.withImageEdit
 import com.comfyroid.data.comfy.writeImage
 import com.comfyroid.data.readWorkflowFile
 import com.comfyroid.data.writeWorkflowFile
@@ -76,11 +75,9 @@ data class GenerationProgress(
 
 data class ServerUiState(
     val isLoading: Boolean = true,
-    val loadingResults: Boolean = false,
     val assetRevision: Long = 0,
     val error: String? = null,
     val queue: QueueSnapshot? = null,
-    val history: List<HistoryEntry> = emptyList(),
     val progress: GenerationProgress? = null,
     val socketConnected: Boolean = false,
     val workflows: WorkflowsUiState = WorkflowsUiState(),
@@ -97,7 +94,6 @@ class ServerViewModel(
     val uiState: StateFlow<ServerUiState> = _uiState.asStateFlow()
 
     private val loadMutex = Mutex()
-    private var viewingResults = false
     private val clientId = UUID.randomUUID().toString()
 
     /** Both loops stop when the server screen leaves the foreground. */
@@ -160,7 +156,7 @@ class ServerViewModel(
             }
 
             "execution_success", "execution_error" -> {
-                _uiState.update { it.copy(progress = null) }
+                _uiState.update { it.copy(progress = null, assetRevision = it.assetRevision + 1) }
                 load()
             }
 
@@ -178,20 +174,6 @@ class ServerViewModel(
     }
 
     internal suspend fun assets(imported: Boolean) = api.assets.list(server, imported)
-
-    fun showResults(visible: Boolean) {
-        viewingResults = visible
-        if (visible) {
-            _uiState.update { it.copy(loadingResults = true) }
-            viewModelScope.launch {
-                try {
-                    load()
-                } finally {
-                    _uiState.update { it.copy(loadingResults = false) }
-                }
-            }
-        }
-    }
 
     // Keep an in-progress download alive when the user closes the viewer.
     fun download(context: Context, image: ComfyImage, document: Uri?, onSaved: (String?) -> Unit) {
@@ -212,29 +194,15 @@ class ServerViewModel(
         }
     }
 
-    fun imageNote(prompt: String, image: ComfyImage): String = imageEdits.note(prompt, image)
+    fun imageNote(image: ComfyImage): String = imageEdits.note(image)
 
-    // A refresh must not race an edit. Dismissing the viewer should not cancel a
-    // file operation between the remote write and its history update.
-    suspend fun editImage(entry: HistoryEntry, image: ComfyImage, newName: String?, note: String): Boolean =
+    suspend fun editImage(entry: HistoryEntry, image: ComfyImage, newName: String?, note: String) =
         viewModelScope.async {
             loadMutex.withLock {
-                if (entry.standalone) {
-                    require(newName == null && image in entry.images)
-                    imageEdits.removeStandalone(image)
-                    _uiState.update { it.copy(assetRevision = it.assetRevision + 1) }
-                    return@withLock true
-                }
-                val current = _uiState.value.history.firstOrNull { it.promptId == entry.promptId }
-                if (current == null || image !in current.images) throw IOException("Image no longer in history")
-                val synced = newName == image.filename || imageEdits.edit(current, image, newName)
-                imageEdits.updateNote(entry.promptId, image, newName, note)
-                _uiState.update { state ->
-                    state.copy(assetRevision = state.assetRevision + 1, history = state.history.mapNotNull {
-                        if (it.promptId == current.promptId) it.withImageEdit(image, newName) else it
-                    })
-                }
-                synced
+                require(image in entry.images)
+                if (newName != image.filename) imageEdits.edit(image, newName)
+                imageEdits.updateNote(image, newName, note)
+                _uiState.update { it.copy(assetRevision = it.assetRevision + 1) }
             }
         }.await()
 
@@ -499,14 +467,11 @@ class ServerViewModel(
     private suspend fun load() = loadMutex.withLock {
         try {
             val queue = api.queue(server)
-            // Image results can be interspersed with many text-only jobs.
-            val history = imageEdits.restore(api.history(server, maxItems = if (viewingResults) 120 else 30))
             _uiState.update {
                 it.copy(
                     isLoading = false,
                     error = null,
                     queue = queue,
-                    history = history,
                 )
             }
         } catch (error: CancellationException) {

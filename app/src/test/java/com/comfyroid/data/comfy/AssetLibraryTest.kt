@@ -26,6 +26,7 @@ class AssetLibraryTest {
     @Test
     fun readsPagesWithFolderAndDateAndSkipsMissing() = runBlocking {
         val api = api { request ->
+            if (request.url.encodedPath == "/comfyroid/assets") return@api 404 to ""
             assertEquals("input", request.url.queryParameter("include_tags"))
             val row = when (request.url.queryParameter("offset")) {
                 "0" -> """{"tags":["input","missing"],"name":"lost.png","id":"lost"}"""
@@ -53,22 +54,21 @@ class AssetLibraryTest {
                 else -> 200 to "{}"
             }
         }
-        assertTrue(api.assets.list(server, false).isEmpty())
+        assertTrue(runCatching { api.assets.list(server, false) }.exceptionOrNull() is UnsupportedOperationException)
         val entry = api.assets.list(server, true).single()
         assertEquals(Instant.parse("2026-12-18T15:42:14Z").toEpochMilli(), entry.createdAt)
         assertEquals(ComfyImage("test.png", "a", "input"), entry.images.single())
     }
 
     @Test
-    fun mixedOutputsSplitByExtensionWithoutDuplicatingHistory() = runBlocking {
-        val api = api { 200 to """{"job":{"outputs":{"1":{"images":[{"filename":"a.png"},{"filename":"b.JPG"}]},
-            "2":{"audio":[{"filename":"sound.wav"}],"videos":[{"filename":"movie.mp4"}]}}}}""" }
-        val jobs = api.history(server)
-        val indexed = listOf(HistoryEntry("asset", true, null,
-            listOf(ComfyImage("a.png", "", "output", "id")), standalone = true))
-        val byType = assetEntries(jobs, indexed, ResultGrouping.Type)
-        assertEquals(listOf(AssetKind.Image, AssetKind.Audio, AssetKind.Video), byType.map { it.images.first().kind })
-        assertEquals(2, byType.first().images.size)
-        assertEquals(4, assetEntries(jobs, indexed, ResultGrouping.Extension).size)
+    fun readsVersionedStorageWithoutHistoryOrIndex() = runBlocking {
+        val api = api { request ->
+            assertEquals("/comfyroid/assets", request.url.encodedPath)
+            assertEquals("output", request.url.queryParameter("type"))
+            200 to """{"files":[{"filename":"a.png","subfolder":"dir","modified":123,"version":"v1"}]}"""
+        }
+        val rows = assetEntries(api.assets.list(server, false), ResultGrouping.Date)
+        assertEquals(123L, rows.single().createdAt)
+        assertEquals(ComfyImage("a.png", "dir", "output", storageVersion = "v1"), rows.single().images.single())
     }
 }

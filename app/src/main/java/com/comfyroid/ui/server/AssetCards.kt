@@ -28,7 +28,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 @Composable
 internal fun AssetFilters(
     query: String, search: (String) -> Unit, kind: AssetKind?, select: (AssetKind?) -> Unit,
-    grouping: ResultGrouping, group: (ResultGrouping) -> Unit, imported: Boolean,
+    grouping: ResultGrouping, group: (ResultGrouping) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -62,11 +62,9 @@ internal fun AssetFilters(
                 }
                 HorizontalDivider()
                 ResultGrouping.entries.forEach { option ->
-                    if (!imported || option != ResultGrouping.Model) {
-                        DropdownMenuItem(text = { Text(stringResource(option.label)) },
-                            trailingIcon = { if (grouping == option) Icon(Icons.Default.Check, null) },
-                            onClick = { group(option); expanded = false })
-                    }
+                    DropdownMenuItem(text = { Text(stringResource(option.label)) },
+                        trailingIcon = { if (grouping == option) Icon(Icons.Default.Check, null) },
+                        onClick = { group(option); expanded = false })
                 }
             }
         }

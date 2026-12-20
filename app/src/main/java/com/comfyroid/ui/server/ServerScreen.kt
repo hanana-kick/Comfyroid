@@ -207,7 +207,6 @@ fun ServerScreen(
         }
     }
     LaunchedEffect(section, viewModel) {
-        viewModel.showResults(section == ServerSection.Results)
         if (section == ServerSection.Workflows) viewModel.loadWorkflows()
     }
 
@@ -943,21 +942,23 @@ private fun ResultsContent(
     val types = AssetKind.entries.associateWith { stringResource(it.title()) }
     var retry by remember { mutableStateOf(0) }
     var files by remember(imported) { mutableStateOf<List<HistoryEntry>?>(null) }
-    var failed by remember(imported) { mutableStateOf(false) }
+    var failure by remember(imported) { mutableStateOf<Int?>(null) }
     LaunchedEffect(imported, retry, state.assetRevision) {
-        failed = false
+        failure = null
         try {
             files = viewModel.assets(imported)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (_: UnsupportedOperationException) {
+            failure = R.string.image_edit_unsupported
         } catch (_: Exception) {
-            failed = true
+            failure = R.string.assets_failed
         }
     }
     var query by rememberSaveable(imported) { mutableStateOf("") }
     var kind by rememberSaveable(imported) { mutableStateOf<AssetKind?>(null) }
-    val results = remember(state.history, files, imported, grouping, query, kind, types) {
-        assetEntries(if (imported) emptyList() else state.history, files.orEmpty(), grouping, query, kind, types)
+    val results = remember(files, grouping, query, kind, types) {
+        assetEntries(files.orEmpty(), grouping, query, kind, types)
     }
     val groups = remember(results, grouping, unknown, types) {
         buildResultGroups(results, grouping, unknown, types)
@@ -968,11 +969,11 @@ private fun ResultsContent(
         Tab(imported, { imported = true }, text = { Text(stringResource(R.string.assets_imported)) })
     }
     Column(Modifier.fillMaxSize()) {
-        AssetFilters(query, { query = it }, kind, { kind = it }, grouping, { grouping = it }, imported)
-        if (failed) ErrorCard(stringResource(R.string.assets_failed), { retry++ }, stringResource(R.string.results))
+        AssetFilters(query, { query = it }, kind, { kind = it }, grouping, { grouping = it })
+        failure?.let { ErrorCard(stringResource(it), { retry++ }, stringResource(R.string.results)) }
         if (results.isEmpty()) {
-            if (!failed) {
-                if (files == null || (!imported && state.loadingResults)) LoadingState()
+            if (failure == null) {
+                if (files == null) LoadingState()
                 else if (kind != null || query.isNotBlank()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(stringResource(R.string.asset_no_match))
@@ -1067,7 +1068,7 @@ private fun ResultTile(
 }
 
 internal enum class ResultGrouping(val label: Int) {
-    Date(R.string.group_by_date), Extension(R.string.group_extension), Type(R.string.group_type), Model(R.string.group_by_model)
+    Date(R.string.group_by_date), Extension(R.string.group_extension), Type(R.string.group_type)
 }
 
 internal fun AssetKind.title() = when (this) {
@@ -1081,7 +1082,7 @@ internal fun AssetKind.title() = when (this) {
 
 // Retain the image pager for each job, but never put files with different group keys in one tile.
 internal fun assetEntries(
-    history: List<HistoryEntry>, indexed: List<HistoryEntry>, grouping: ResultGrouping,
+    indexed: List<HistoryEntry>, grouping: ResultGrouping,
     query: String = "", kind: AssetKind? = null, types: Map<AssetKind, String> = emptyMap(),
 ): List<HistoryEntry> {
     val terms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -1091,10 +1092,9 @@ internal fun assetEntries(
         val value = "${file.filename} ${file.kind} ${types[file.kind].orEmpty()}".lowercase()
         return terms.all { it in value }
     }
-    return (history + indexed).flatMap { job ->
+    return indexed.flatMap { job ->
         job.images.filter { file ->
-            (job.standalone || file.type != "input") &&
-                (kind == null || kind == file.kind) &&
+            (kind == null || kind == file.kind) &&
                 matches(file) &&
                 seen.add(Triple(file.type, file.subfolder, file.filename))
         }
@@ -1115,12 +1115,12 @@ private data class ResultGroup(
 )
 
 private fun buildResultGroups(
-    history: List<HistoryEntry>,
+    assets: List<HistoryEntry>,
     grouping: ResultGrouping,
     unknown: String,
     types: Map<AssetKind, String>,
 ): List<ResultGroup> = when (grouping) {
-    ResultGrouping.Date -> history
+    ResultGrouping.Date -> assets
         .groupBy { entry ->
             entry.createdAt?.let {
                 Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate()
@@ -1139,13 +1139,12 @@ private fun buildResultGroups(
             )
         }
 
-    else -> history
+    else -> assets
         .groupBy {
             val file = it.images.first()
             when (grouping) {
                 ResultGrouping.Type -> types.getValue(file.kind)
-                ResultGrouping.Extension -> file.extension.uppercase().ifEmpty { unknown }
-                else -> it.graph.modelName ?: unknown
+                else -> file.extension.uppercase().ifEmpty { unknown }
             }
         }
         .entries

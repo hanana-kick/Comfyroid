@@ -85,10 +85,9 @@ internal fun PreviewActions(
     onEdited: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val indexed = image.assetId != null
     val mesh = image.kind == AssetKind.Mesh
     var action by remember(image) { mutableStateOf<EditAction?>(null) }
-    var note by remember(entry.promptId, image) { mutableStateOf(viewModel.imageNote(entry.promptId, image)) }
+    var note by remember(entry.promptId, image) { mutableStateOf(viewModel.imageNote(image)) }
     val app = LocalContext.current.applicationContext
     var downloading by remember { mutableStateOf(false) }
 
@@ -123,7 +122,7 @@ internal fun PreviewActions(
                 enabled = !downloading && image.type in listOf("output", "input"),
                 onClick = { action = EditAction.Delete },
             ) {
-                Icon(Icons.Filled.Delete, stringResource(if (indexed) R.string.preview_remove else R.string.image_delete))
+                Icon(Icons.Filled.Delete, stringResource(R.string.image_delete))
             }
         }
 
@@ -181,10 +180,10 @@ internal fun PreviewActions(
             initialNote = note,
             onDismiss = { action = null },
             onSubmit = { name, newNote ->
-                val synced = viewModel.editImage(entry, image, name, newNote)
+                viewModel.editImage(entry, image, name, newNote)
                 note = newNote
                 if (name == null) {
-                    val message = if (indexed) R.string.preview_removed else if (synced) R.string.image_deleted else R.string.image_history_failed
+                    val message = R.string.image_deleted
                     Toast.makeText(app, message, Toast.LENGTH_LONG).show()
                 }
                 action = null
@@ -204,7 +203,6 @@ private fun EditImageDialog(
 ) {
     val scope = rememberCoroutineScope()
     val deleting = action == EditAction.Delete
-    val indexed = image.assetId != null
     var input by remember { mutableStateOf(image.filename.substringBeforeLast('.')) }
     var note by remember { mutableStateOf(initialNote) }
     val suffix = "." + image.filename.substringAfterLast('.')
@@ -215,12 +213,11 @@ private fun EditImageDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(stringResource(if (indexed) R.string.preview_remove else if (deleting) R.string.image_delete else R.string.image_edit)) },
+        title = { Text(stringResource(if (deleting) R.string.image_delete else R.string.image_edit)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (deleting) {
                     Text(stringResource(when {
-                        indexed -> R.string.preview_remove_message
                         image.type == "input" -> R.string.preview_input_message
                         else -> R.string.image_delete_message
                     }, image.filename))
@@ -277,7 +274,7 @@ private fun EditImageDialog(
             ) {
                 when {
                     busy -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    deleting -> Text(stringResource(if (indexed) R.string.preview_remove else R.string.delete), color = MaterialTheme.colorScheme.error)
+                    deleting -> Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                     else -> Text(stringResource(R.string.save))
                 }
             }
@@ -310,14 +307,11 @@ private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, note: String, 
                 IconButton(onClick = onExternal) {
                     Icon(painterResource(R.drawable.ic_asset_open), stringResource(R.string.asset_external))
                 }
-                if (!entry.standalone && image.type == "output" && image.isImageFile()) {
+                if (image.storageVersion != null && image.type == "output" && image.isImageFile()) {
                     IconButton(onClick = onEdit) {
                         Icon(Icons.Filled.Edit, stringResource(R.string.image_edit))
                     }
                 }
-            }
-            if (!entry.standalone && image.type != "output") {
-                Text(stringResource(R.string.image_preview_only), style = MaterialTheme.typography.bodySmall)
             }
             HorizontalDivider(Modifier.padding(top = 12.dp))
         }
@@ -328,27 +322,6 @@ private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, note: String, 
         if (note.isNotBlank()) {
             item { MetadataRow(stringResource(R.string.image_note), note) }
         }
-        if (!entry.standalone) {
-            item { MetadataRow(stringResource(R.string.prompt), entry.promptId) }
-            item {
-                MetadataRow(
-                    label = stringResource(R.string.status),
-                    value = entry.status ?: if (entry.completed) "completed" else "unknown",
-                )
-            }
-            item {
-                MetadataRow(
-                    label = stringResource(R.string.model),
-                    value = entry.graph.modelName ?: stringResource(R.string.unknown),
-                )
-            }
-            item {
-                MetadataRow(
-                    label = stringResource(R.string.node_count),
-                    value = entry.nodeCount.toString(),
-                )
-            }
-        }
         entry.createdAt?.let { timestamp ->
             item {
                 MetadataRow(
@@ -356,47 +329,6 @@ private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, note: String, 
                     value = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
                         .format(Date(timestamp)),
                 )
-            }
-        }
-        val inputs = entry.graph.editableInputs
-        if (inputs.isNotEmpty()) {
-            item {
-                HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                Text(
-                    text = stringResource(R.string.generation_inputs),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            inputs.groupBy({ it.first }, { it.second }).forEach { (node, nodeInputs) ->
-                item(key = "node-${node.id}") {
-                    Text(
-                        text = "${node.classType}  #${node.id}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                items(nodeInputs, key = { "${node.id}-${it.name}" }) { input ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = input.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = input.value.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
             }
         }
     }

@@ -33,7 +33,26 @@ internal class AssetLibrary(
 ) {
     suspend fun list(server: Server, imported: Boolean): List<HistoryEntry> = withContext(Dispatchers.IO) {
         val type = if (imported) "input" else "output"
-        indexed(server, type) ?: if (imported) inputs(server) else emptyList()
+        storage(server, type) ?: indexed(server, type) ?: if (imported) inputs(server) else throw UnsupportedOperationException()
+    }
+
+    private fun storage(server: Server, type: String): List<HistoryEntry>? {
+        val url = server.baseUrl.trimEnd('/') + "/comfyroid/assets?type=$type"
+        return client.newCall(Request.Builder().url(url).build()).execute().use {
+            if (it.code in listOf(404, 405)) return null
+            if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+            val body = it.body.string()
+            if (!body.trimStart().startsWith("{")) return null
+            val files = Json.parseToJsonElement(body).jsonObject["files"] as? JsonArray ?: return null
+            files.map { item ->
+                val row = item.jsonObject
+                val folder = row.getValue("subfolder").jsonPrimitive.content
+                val name = row.getValue("filename").jsonPrimitive.content
+                val path = if (folder.isEmpty()) name else "$folder/$name"
+                entry(path, type, row.getValue("modified").jsonPrimitive.long,
+                    version = row.getValue("version").jsonPrimitive.content)
+            }
+        }
     }
 
     private fun indexed(server: Server, type: String): List<HistoryEntry>? {
@@ -109,8 +128,8 @@ internal class AssetLibrary(
         return results.sortedByDescending { it.createdAt }
     }
 
-    private fun entry(path: String, type: String, timestamp: Long?, id: String? = null): HistoryEntry {
-        val file = ComfyImage(path.substringAfterLast('/'), path.substringBeforeLast('/', ""), type, id)
+    private fun entry(path: String, type: String, timestamp: Long?, id: String? = null, version: String? = null): HistoryEntry {
+        val file = ComfyImage(path.substringAfterLast('/'), path.substringBeforeLast('/', ""), type, id, version)
         return HistoryEntry("asset:$type:${id ?: path}", true, null, listOf(file), createdAt = timestamp, standalone = true)
     }
 }

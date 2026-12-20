@@ -5,6 +5,7 @@ data class ComfyImage(
     val subfolder: String,
     val type: String,
     val assetId: String? = null,
+    val storageVersion: String? = null,
 )
 
 data class QueueEntry(

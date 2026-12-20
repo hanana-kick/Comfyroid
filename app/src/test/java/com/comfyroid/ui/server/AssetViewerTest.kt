@@ -15,7 +15,7 @@ class AssetViewerTest {
         val files = listOf("mix.OBJ", "mix.FLAC", "mix.wav", "cover.png", "mix.mp4", "notes.md")
             .map { ComfyImage(it, "", "output") }
         val history = listOf(HistoryEntry("job", true, null, files))
-        fun search(q: String, kind: AssetKind? = null) = assetEntries(history, emptyList(), ResultGrouping.Date,
+        fun search(q: String, kind: AssetKind? = null) = assetEntries(history, ResultGrouping.Date,
             q, kind, mapOf(AssetKind.Audio to "오디오", AssetKind.Mesh to "3D")).flatMap { it.images }
         assertEquals(files.subList(1, 3), search("오디오 MIX"))
         assertEquals(listOf(files[1]), search(".flac"))
