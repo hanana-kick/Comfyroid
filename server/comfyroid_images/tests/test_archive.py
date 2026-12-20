@@ -1,9 +1,10 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from management import (ImageError, archive_path, asset_listing, delete_all,
-                        list_assets, manage_asset, transfer_asset)
+                        inputs_enabled, list_assets, manage_asset, transfer_asset)
 
 
 class ArchiveTests(unittest.TestCase):
@@ -16,6 +17,22 @@ class ArchiveTests(unittest.TestCase):
         for kind in ("input", "output"):
             (self.roots[kind] / "music").mkdir()
             (self.roots[kind] / "music" / "song.flac").write_text(kind)
+
+    @patch.dict("os.environ", {}, clear=True)
+    def test_local_input_opt_in_and_environment_priority(self):
+        directory = self.roots["archive"].parent
+        config = directory / "comfyroid.local.json"
+        self.assertFalse(inputs_enabled(directory))
+        for value in ("{", "[]", '{"allow_input_removal":"true"}', '{}'):
+            config.write_text(value)
+            self.assertFalse(inputs_enabled(directory))
+        config.write_text('{"allow_input_removal":true}')
+        self.assertTrue(inputs_enabled(directory))
+        with patch.dict("os.environ", COMFYROID_DELETE_INPUTS="0"):
+            self.assertFalse(inputs_enabled(directory))
+        config.unlink()
+        with patch.dict("os.environ", COMFYROID_DELETE_INPUTS="1"):
+            self.assertTrue(inputs_enabled(directory))
 
     def item(self, kind):
         return dict(list_assets(self.roots[kind])[0], type=kind)

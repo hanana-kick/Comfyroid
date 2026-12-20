@@ -160,6 +160,18 @@ def manage_asset(root, body):
     _modify_file(root, parts, name, destination, body.get("version"))
 
 
+def inputs_enabled(directory):
+    override = os.getenv("COMFYROID_DELETE_INPUTS")
+    if override is not None:
+        return override == "1"
+    try:
+        with open(os.path.join(directory, "comfyroid.local.json"), encoding="utf-8") as config:
+            values = json.load(config)
+    except (OSError, ValueError):
+        return False
+    return isinstance(values, dict) and values.get("allow_input_removal") is True
+
+
 def check_roots(roots):
     # The archive must never fall inside a directory that can be cleared.
     paths = [os.path.normcase(os.path.realpath(roots[k])) for k in ("input", "output", "archive")]

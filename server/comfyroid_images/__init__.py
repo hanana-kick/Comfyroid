@@ -11,11 +11,12 @@ import folder_paths
 from server import PromptServer
 
 from .management import (ImageError, archive_path, asset_listing, check_roots,
-                         delete_all, manage_asset, transfer_asset)
+                         delete_all, inputs_enabled, manage_asset, transfer_asset)
 
 NODE_CLASS_MAPPINGS = {}
 routes = PromptServer.instance.routes
 storage_lock = threading.Lock()
+ALLOW_INPUT_REMOVAL = inputs_enabled(os.path.dirname(__file__))
 
 
 def storage_roots():
@@ -52,7 +53,7 @@ def storage_operation(fn):
                     raise ImageError(400, "Invalid asset type")
                 if kind == "archive" or body.get("action") == "archive":
                     os.makedirs(roots["archive"], exist_ok=True)
-                if request.method == "POST" and kind == "input" and not inputs_enabled():
+                if request.method == "POST" and kind == "input" and not ALLOW_INPUT_REMOVAL:
                     raise ImageError(403, "Input deletion disabled")
                 return fn(roots, body)
 
@@ -70,16 +71,12 @@ def storage_operation(fn):
     return handle
 
 
-def inputs_enabled():
-    return os.getenv("COMFYROID_DELETE_INPUTS") == "1"
-
-
 @routes.get("/comfyroid/assets")
 @storage_operation
 def assets(roots, query):
     kind = query["type"]
     result = asset_listing(roots[kind], kind)
-    result["can_remove"] = kind != "input" or inputs_enabled()
+    result["can_remove"] = kind != "input" or ALLOW_INPUT_REMOVAL
     return web.json_response(result, headers={"Cache-Control": "no-store"})
 
 
