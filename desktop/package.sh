@@ -24,7 +24,7 @@ for key in CFBundleVersion CFBundleShortVersionString; do
 done
 codesign --force --options runtime --sign "${MAC_SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"
-lipo -verify_arch "$arch" "$app/Contents/MacOS/Comfyroid"
+lipo "$app/Contents/MacOS/Comfyroid" -verify_arch "$arch"
 dmg="Comfyroid-v$version-macOS-$arch.dmg"
 hdiutil create -fs HFS+ -ov -volname Comfyroid -srcfolder "$app" -format UDZO "$out/$dmg"
 (cd "$out" && shasum -a 256 "$dmg" > "$dmg.sha256")
