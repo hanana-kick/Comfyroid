@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from management import ImageError, manage_image
+from management import ImageError, manage_image, delete_input
 
 
 class ImageTests(unittest.TestCase):
@@ -25,6 +25,25 @@ class ImageTests(unittest.TestCase):
         self.history = {"abc": {"outputs": {"1": self.node}, "prompt": ["preserved"]}}
         self.queue = SimpleNamespace(history=self.history, mutex=Lock())
         self.body = dict(prompt_id="abc", image=self.image, new_name=None)
+
+    def test_audio_delete_preserves_other_outputs(self):
+        track = dict(self.image, filename="song.flac")
+        path = self.source.with_name(track["filename"])
+        path.write_bytes(b"track")
+        self.node["audio"] = [track]
+        self.apply(image=track)
+        self.assertFalse(path.exists())
+        self.assertTrue(self.source.exists())
+        self.assertEqual(self.history["abc"]["outputs"]["1"]["audio"], [])
+
+    def test_input_delete_requires_explicit_action_and_safe_path(self):
+        item = dict(self.image, type="input")
+        for bad in [item, dict(item, delete=True, subfolder=".."), dict(item, delete=True, type="output")]:
+            with self.assertRaises(ImageError):
+                delete_input(self.root, bad)
+        self.assertTrue(self.source.exists())
+        delete_input(self.root, dict(item, delete=True))
+        self.assertFalse(self.source.exists())
 
     def apply(self, **overrides):
         manage_image(self.queue, self.root, {**self.body, **overrides})

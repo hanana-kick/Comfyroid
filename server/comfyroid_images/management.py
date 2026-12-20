@@ -12,6 +12,14 @@ IMAGE_EXTENSIONS = {
 }
 
 
+ASSET_EXTENSIONS = IMAGE_EXTENSIONS | {
+    ".flac", ".mp3", ".wav", ".ogg", ".opus", ".aac", ".m4a", ".aiff", ".wma",
+    ".mp4", ".webm", ".mkv", ".mov", ".avi", ".m4v", ".mpeg", ".mpg",
+    ".obj", ".stl", ".glb", ".gltf", ".ply", ".txt", ".json", ".csv", ".lrc",
+    ".srt", ".vtt", ".md", ".log", ".yaml", ".yml", ".xml", ".html", ".ass", ".abc", ".tsv",
+}
+
+
 class ImageError(Exception):
     def __init__(self, status, message):
         super().__init__(message)
@@ -46,7 +54,7 @@ def _check_request(body):
     for part in parts:
         _check_component(part)
     extension = os.path.splitext(name)[1].lower()
-    if extension not in IMAGE_EXTENSIONS:
+    if extension not in ASSET_EXTENSIONS or (new_name is not None and extension not in IMAGE_EXTENSIONS):
         raise ImageError(400, "Unsupported image type")
     if new_name is not None:
         _check_component(new_name)
@@ -63,28 +71,35 @@ def _history_changes(history, prompt_id, name, folder, new_name):
         outputs = entry.get("outputs", {})
         updated = None
         for node_id, node in outputs.items():
-            if not isinstance(node, dict) or not isinstance(node.get("images"), list):
+            if not isinstance(node, dict):
                 continue
-            images = []
-            matched = False
-            for item in node["images"]:
-                if (isinstance(item, dict) and item.get("type") == "output"
-                        and item.get("subfolder", "") == folder):
-                    if item.get("filename") == name:
-                        matched = True
-                        if new_name is not None:
-                            images.append(dict(item, filename=new_name))
-                        continue
-                    if new_name is not None and item.get("filename") == new_name:
-                        raise ImageError(409, "Destination already referenced by history")
-                images.append(item)
-            if matched:
+            changed = node.copy()
+            for field, values in node.items():
+                if not isinstance(values, list):
+                    continue
+                remaining = []
+                for item in values:
+                    if (isinstance(item, dict) and item.get("type") == "output"
+                            and item.get("subfolder", "") == folder):
+                        if item.get("filename") == name:
+                            if new_name is not None:
+                                remaining.append(dict(item, filename=new_name))
+                            continue
+                        if new_name is not None and item.get("filename") == new_name:
+                            raise ImageError(409, "Destination already referenced by history")
+                    remaining.append(item)
+                if remaining != values:
+                    if remaining or len(node) > 1:
+                        changed[field] = remaining
+                    else:
+                        del changed[field]
+            if changed != node:
                 if updated is None:
                     updated = outputs.copy()
-                if not images and len(node) == 1:
-                    del updated[node_id]
+                if changed:
+                    updated[node_id] = changed
                 else:
-                    updated[node_id] = dict(node, images=images)
+                    del updated[node_id]
         if updated is not None:
             changes[key] = dict(entry, outputs=updated) if updated else None
     if prompt_id not in changes:
@@ -157,3 +172,16 @@ def manage_image(queue, output_dir, body):
                 del queue.history[key]
             else:
                 queue.history[key] = entry
+
+def delete_input(root, body):
+    if not isinstance(body, dict) or body.get("type") != "input" or body.get("delete") is not True:
+        raise ImageError(400, "Explicit input deletion required")
+    name = body.get("filename")
+    _check_component(name)
+    folder = body.get("subfolder", "")
+    if not isinstance(folder, str) or os.path.splitext(name)[1].lower() not in ASSET_EXTENSIONS:
+        raise ImageError(400, "Invalid input asset")
+    parts = folder.split("/") if folder else []
+    for part in parts:
+        _check_component(part)
+    _modify_file(root, parts, name, None)
