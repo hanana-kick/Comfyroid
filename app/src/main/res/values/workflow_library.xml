@@ -6,7 +6,7 @@
     <string name="library_already_added">Added to app</string>
     <string name="library_empty">Add a workflow to the app</string>
     <string name="library_import">Browse server</string>
-    <string name="library_help">Tap + on a server workflow, arrange inputs, then save.</string>
+    <string name="library_help">Tap + on a server workflow to import it into this folder.</string>
     <string name="library_native">Copies on this device</string>
     <string name="library_manage">Manage workflow</string>
     <string name="library_name">Workflow name</string>

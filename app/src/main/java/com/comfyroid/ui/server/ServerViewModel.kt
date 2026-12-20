@@ -56,6 +56,7 @@ data class WorkflowsUiState(
     val items: List<String> = emptyList(),
     val copies: List<AppWorkflow> = emptyList(),
     val appTab: Boolean = true,
+    val addedId: String? = null,
     val updatingCopies: Boolean = false,
     val libraryError: Boolean = false,
     val fileNotice: Int? = null,
@@ -234,13 +235,14 @@ class ServerViewModel(
     internal var moveOrigin by mutableStateOf<String?>(null)
     private var localFolder by mutableStateOf("")
     private var remoteFolder by mutableStateOf("")
-    internal val folder get() = if (_uiState.value.workflows.appTab) localFolder else remoteFolder
+    internal fun folderFor(local: Boolean) = if (local) localFolder else remoteFolder
+    internal val folder get() = folderFor(_uiState.value.workflows.appTab)
 
     fun showAppTab(enabled: Boolean) {
         if (_uiState.value.workflows.appTab == enabled && selection == null) return
         selection = null
         moveOrigin = null
-        _uiState.update { it.copy(workflows = it.workflows.copy(appTab = enabled, libraryError = false)) }
+        _uiState.update { it.copy(workflows = it.workflows.copy(appTab = enabled, addedId = null, libraryError = false)) }
         if (!enabled) fetchDirectory()
     }
 
@@ -270,14 +272,24 @@ class ServerViewModel(
         return true
     }
 
-    internal fun editLayout(path: String, copy: AppWorkflow? = null) = updateCopies {
-        val source = if (copy == null) api.workflowDocument(server, path) else library.read(server, copy.id)
+    internal fun importServerFlow(path: String) = updateCopies {
+        val saved = library.save(server, path, api.workflowDocument(server, path), localFolder)
+        val copies = library.list(server)
+        _uiState.update { it.copy(workflows = it.workflows.copy(appTab = true, copies = copies, addedId = saved.id)) }
+    }
+
+    internal fun consumeAdded(id: String) {
+        _uiState.update { if (it.workflows.addedId == id) it.copy(workflows = it.workflows.copy(addedId = null)) else it }
+    }
+
+    internal fun editLayout(copy: AppWorkflow) = updateCopies {
+        val source = library.read(server, copy.id)
         val run = WorkflowRun(server, api, viewModelScope, source)
         run.prepareForm()
         if (run.incompleteForm) {
             _uiState.update { it.copy(workflows = it.workflows.copy(fileNotice = R.string.form_unavailable)) }
         } else {
-            draft = FlowDraft(run, path, copy, copy?.folder ?: localFolder)
+            draft = FlowDraft(run, copy.sourcePath, copy, copy.folder)
         }
     }
 
