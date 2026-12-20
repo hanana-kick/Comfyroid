@@ -223,6 +223,23 @@ private struct PreviewSurface: View {
         local = nil
     }
 
+    // Keep AVMetadataItem off the main actor on SDKs where it is not Sendable.
+    private nonisolated static func audioMetadata(at url: URL) async -> (artwork: Data?, title: String, artist: String) {
+        let asset = AVURLAsset(url: url)
+        var artwork: Data?
+        var title = ""
+        var artist = ""
+        for tag in (try? await asset.load(.commonMetadata)) ?? [] {
+            switch tag.commonKey {
+            case .commonKeyArtwork: artwork = try? await tag.load(.dataValue)
+            case .commonKeyTitle: title = (try? await tag.load(.stringValue)) ?? ""
+            case .commonKeyArtist: artist = (try? await tag.load(.stringValue)) ?? ""
+            default: break
+            }
+        }
+        return (artwork, title, artist)
+    }
+
     private func prepare() async {
         do {
             if !item.isMesh && item.isText {
@@ -252,18 +269,17 @@ private struct PreviewSurface: View {
             try Task.checkCancellation()
             let track = AVPlayerItem(asset: asset)
             player = AVPlayer(playerItem: track)
-            if item.isAudio, let tags = try? await asset.load(.commonMetadata) {
-                for tag in tags {
-                    switch tag.commonKey {
-                    case .commonKeyArtwork:
-                        if let data = try? await tag.load(.dataValue) { artwork = NSImage(data: data) }
-                    case .commonKeyTitle: title = (try? await tag.load(.stringValue)) ?? ""
-                    case .commonKeyArtist: artist = (try? await tag.load(.stringValue)) ?? ""
-                    default: break
-                    }
-                }
+            if item.isAudio {
+                let metadata = await Self.audioMetadata(at: target)
+                try Task.checkCancellation()
+                artwork = metadata.artwork.flatMap { NSImage(data: $0) }
+                title = metadata.title
+                artist = metadata.artist
             }
-            for await _ in NotificationCenter.default.notifications(named: .AVPlayerItemFailedToPlayToEndTime, object: track) {
+            let failures = NotificationCenter.default.notifications(
+                named: .AVPlayerItemFailedToPlayToEndTime, object: track
+            ).map { _ in () }
+            for await _ in failures {
                 if Task.isCancelled { return }
                 throw URLError(.cannotDecodeContentData)
             }
