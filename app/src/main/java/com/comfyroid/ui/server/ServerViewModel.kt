@@ -48,7 +48,7 @@ data class WorkflowsUiState(
     val error: String? = null,
     val items: List<String> = emptyList(),
     val copies: List<AppWorkflow> = emptyList(),
-    val appTab: Boolean = false,
+    val appTab: Boolean = true,
     val updatingCopies: Boolean = false,
     val addingPath: String? = null,
     val libraryError: Boolean = false,

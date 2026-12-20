@@ -205,7 +205,10 @@ fun ServerScreen(
         if (section == ServerSection.Workflows) viewModel.loadWorkflows()
     }
 
-    val openWorkflows = { section = ServerSection.Workflows }
+    val openWorkflows = {
+        viewModel.showAppTab(true)
+        section = ServerSection.Workflows
+    }
     val selectedWorkflowPath = state.workflows.selectedPath
     val selectedAppId = state.workflows.selectedAppId
     val session = state.workflows.session

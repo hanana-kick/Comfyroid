@@ -61,11 +61,11 @@ internal fun WorkflowLibrary(
 ) {
     val local = state.appTab
     val colors = MaterialTheme.colorScheme
-    PrimaryTabRow(selectedTabIndex = if (local) 1 else 0) {
-        Tab(selected = !local, onClick = { onTab(false) }, text = { Text(stringResource(R.string.library_server)) })
+    PrimaryTabRow(selectedTabIndex = if (local) 0 else 1) {
         Tab(selected = local, onClick = { onTab(true) }, text = {
             Text(stringResource(R.string.library_app, state.copies.size))
         })
+        Tab(selected = !local, onClick = { onTab(false) }, text = { Text(stringResource(R.string.library_server)) })
     }
     if (state.libraryError) {
         ErrorCard(

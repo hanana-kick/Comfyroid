@@ -1,6 +1,6 @@
 <resources>
     <string name="library_server">서버</string>
-    <string name="library_app">앱 (%1$d)</string>
+    <string name="library_app">앱 플로우 (%1$d)</string>
     <string name="library_add_hint">＋로 앱에 추가하면 입력값을 한곳에서 볼 수 있어요.</string>
     <string name="library_add">앱에 추가</string>
     <string name="library_already_added">앱에 추가됨</string>
