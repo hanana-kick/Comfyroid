@@ -15,13 +15,18 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "comfyroid_images"))
-from management import ImageError, list_assets, manage_asset
+from management import ImageError, asset_listing, delete_all, manage_asset, transfer_asset
 
 ROOT = HERE / "output"
+ROOTS = {"output": ROOT, "input": HERE / "input", "archive": HERE / "comfyroid_archive"}
 LOCK = threading.Lock()
 
 
 def seed():
+    ROOTS["archive"].mkdir(exist_ok=True)
+    if not ROOTS["input"].exists():
+        ROOTS["input"].mkdir()
+        shutil.copyfile(HERE / "samples/orbit.mp3", ROOTS["input"] / "imported.mp3")
     if ROOT.exists():
         return
     ROOT.mkdir()
@@ -78,14 +83,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         query = dict((k, v[0]) for k, v in parse_qs(url.query).items())
-        if url.path == "/comfyroid/assets":
-            return self.reply({"files": list_assets(ROOT) if query.get("type") == "output" else []})
-        if url.path == "/view":
+        if url.path in ("/comfyroid/assets", "/view", "/comfyroid/archive"):
+            kind = query.get("type")
+            if kind not in ROOTS:
+                return self.send_error(400)
             name = query.get("filename")
+            folder = query.get("subfolder", "")
             with LOCK:
-                if name not in {f["filename"] for f in list_assets(ROOT) if not f["subfolder"]}:
+                listing = asset_listing(ROOTS[kind], kind)
+                if url.path == "/comfyroid/assets":
+                    return self.reply(dict(listing, can_remove=True))
+                if (url.path == "/comfyroid/archive") != (kind == "archive"):
+                    return self.send_error(400)
+                if (folder, name) not in {(f["subfolder"], f["filename"]) for f in listing["files"]}:
                     return self.send_error(404)
-                data = (ROOT / name).read_bytes()
+                data = (ROOTS[kind] / folder / name).read_bytes()
             mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
             match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
             if not match:
@@ -102,17 +114,21 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
-        if self.path != "/comfyroid/asset" or self.headers.get_content_type() != "application/json":
+        if self.path not in ("/comfyroid/asset", "/comfyroid/transfer", "/comfyroid/delete-all") or self.headers.get_content_type() != "application/json":
             return self.send_error(400)
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 8192:
                 return self.send_error(400)
             body = json.loads(self.rfile.read(length))
-            if not isinstance(body, dict) or body.get("type") != "output" or body.get("subfolder"):
+            if not isinstance(body, dict) or body.get("type") not in ("input", "output", "archive"):
                 return self.send_error(400)
             with LOCK:
-                manage_asset(ROOT, body)
+                if self.path == "/comfyroid/transfer":
+                    return self.reply({"success": True, "file": transfer_asset(ROOTS, body)})
+                if self.path == "/comfyroid/delete-all":
+                    return self.reply({"success": True, "deleted": delete_all(ROOTS, body)})
+                manage_asset(ROOTS[body["type"]], body)
         except ValueError:
             return self.send_error(400)
         except ImageError as exc:
