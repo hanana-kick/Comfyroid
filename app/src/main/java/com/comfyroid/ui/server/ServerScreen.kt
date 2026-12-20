@@ -49,6 +49,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -224,9 +225,21 @@ fun ServerScreen(
         label = "Center toolbar",
     ) { visible -> if (visible) 0.dp else (RunButtonSize + ToolbarGap) / 2 }
 
+    val activeCopy = state.workflows.copies.find { it.id == selectedAppId }
+    val editor = viewModel.draft?.takeIf { destination == ServerSection.Nodes }
+    if (destination == ServerSection.Nodes) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        state.workflows.fileNotice?.let { message ->
+            LaunchedEffect(message) {
+                android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                viewModel.clearFileNotice()
+            }
+        }
+    }
     val focus = LocalFocusManager.current
     fun navigateBack() {
         when {
+            editor != null -> viewModel.libraryBack()
             destination == ServerSection.Workflows && viewModel.libraryBack() -> Unit
             destination != ServerSection.Nodes -> section = ServerSection.Nodes
             selectedWorkflowPath != null -> viewModel.dismissWorkflow()
@@ -257,13 +270,26 @@ fun ServerScreen(
                 },
                 onBack = ::navigateBack,
                 title = {
-                    val copy = state.workflows.copies.find { it.id == selectedAppId }
-                    ServerTitle(server, copy?.name ?: selectedWorkflowPath?.substringAfterLast('/')?.removeSuffix(".json"))
+                    if (editor != null) Text(stringResource(R.string.layout_editor))
+                    else ServerTitle(server, activeCopy?.name ?: selectedWorkflowPath?.substringAfterLast('/')?.removeSuffix(".json"))
+                },
+                actions = {
+                    if (activeCopy != null && editor == null) {
+                        IconButton(
+                            enabled = !state.workflows.updatingCopies && session?.submitting != true && session?.uploading != true,
+                            onClick = { viewModel.editLayout(activeCopy, fromRun = true) },
+                        ) {
+                            if (state.workflows.updatingCopies) LoadingIndicator(Modifier.size(24.dp))
+                            else Icon(Icons.Filled.Edit, stringResource(R.string.flow_edit))
+                        }
+                    }
                 },
                 error = state.error,
                 onRetry = viewModel::refresh,
             ) {
-                nodeState.SaveableStateProvider(ServerSection.Nodes) {
+                if (editor != null) {
+                    FlowEditor(editor, state.workflows.updatingCopies) { viewModel.saveDraft(editor) }
+                } else nodeState.SaveableStateProvider(ServerSection.Nodes) {
                     NodesContent(
                         workflows = state.workflows,
                         onSelectWorkflow = openWorkflows,
@@ -313,7 +339,7 @@ fun ServerScreen(
             }
         }
 
-        if (showNodes) {
+        if (showNodes && editor == null) {
             Column(
                 modifier = Modifier.align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.navigationBars)
@@ -521,6 +547,7 @@ private fun ServerPage(
     modifier: Modifier = Modifier,
     appearance: () -> Float = { 1f },
     loading: Boolean = false,
+    actions: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     val motionScheme = MaterialTheme.motionScheme
@@ -540,7 +567,7 @@ private fun ServerPage(
             TopAppBar(
                 modifier = Modifier.sectionEntrance(appearance),
                 title = title,
-                actions = { ConnectionStatus(connected) },
+                actions = { ConnectionStatus(connected); actions() },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(

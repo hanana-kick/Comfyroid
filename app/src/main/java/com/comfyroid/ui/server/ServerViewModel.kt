@@ -282,10 +282,11 @@ class ServerViewModel(
         _uiState.update { if (it.workflows.addedId == id) it.copy(workflows = it.workflows.copy(addedId = null)) else it }
     }
 
-    internal fun editLayout(copy: AppWorkflow) = updateCopies {
+    internal fun editLayout(copy: AppWorkflow, fromRun: Boolean = false) = updateCopies(failure = R.string.flow_failed) {
         val source = library.read(server, copy.id)
         val run = WorkflowRun(server, api, viewModelScope, source)
         run.prepareForm()
+        if (fromRun && _uiState.value.workflows.selectedAppId != copy.id) return@updateCopies
         if (run.incompleteForm) {
             _uiState.update { it.copy(workflows = it.workflows.copy(fileNotice = R.string.form_unavailable)) }
         } else {
@@ -293,12 +294,12 @@ class ServerViewModel(
         }
     }
 
-    internal fun saveDraft(editor: FlowDraft) = updateCopies {
+    internal fun saveDraft(editor: FlowDraft) = updateCopies(failure = R.string.flow_failed) {
         val source = editor.session.document
         val updated = source.copy(json = source.withAppFlow(editor.layout(), replace = true))
         val saved = library.save(server, editor.path, updated, editor.folder, editor.name,
             editor.copy?.fromFile ?: false, editor.copy?.id)
-        if (_uiState.value.workflows.selectedAppId == saved.id) dismissWorkflow()
+        if (_uiState.value.workflows.selectedAppId == saved.id) openWorkflow(saved.sourcePath, saved.id)
         draft = null
         localFolder = saved.folder
         showAppTab(true)
