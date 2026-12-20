@@ -11,7 +11,7 @@ import shutil
 import sys
 import threading
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, unquote
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "comfyroid_images"))
@@ -20,6 +20,30 @@ from management import ImageError, asset_listing, delete_all, manage_asset, open
 ROOT = HERE / "output"
 ROOTS = {"output": ROOT, "input": HERE / "input", "archive": HERE / "comfyroid_archive"}
 LOCK = threading.Lock()
+
+# A local, in-memory fixture. No requests are forwarded to a real ComfyUI server.
+FLOW_PATH = "/userdata/workflows/Orbit.json"
+SCHEMA = {
+    "title": ["STRING", {}], "lyrics": ["STRING", {"multiline": True}],
+    "style": [["Acoustic", "Electronic", "Jazz", "Ambient"], {}],
+    "bpm": ["INT", {"min": 40, "max": 240}], "instrumental": ["BOOLEAN", {}],
+}
+FLOW = {
+    "nodes": [{"id": 1, "type": "PreviewSong", "title": "곡 정보",
+               "inputs": [{"name": key, "type": "COMBO" if key == "style" else spec[0],
+                           "widget": {"name": key}, "link": None} for key, spec in SCHEMA.items()],
+               "widgets_values": ["Orbit", "", "Ambient", 96, False]}],
+    "links": [],
+    "extra": {"comfyroid": {"appFlow": {"version": 1, "name": "Orbit · 데모",
+        "sections": [{"title": "곡 정보", "fields": [
+            {"nodeId": "1", "input": "title", "label": "곡 제목"},
+            {"nodeId": "1", "input": "lyrics", "label": "가사"}]},
+            {"title": "사운드", "fields": [
+            {"nodeId": "1", "input": "style", "label": "스타일"},
+            {"nodeId": "1", "input": "bpm", "label": "템포 (BPM)"},
+            {"nodeId": "1", "input": "instrumental", "label": "연주곡"}]}]}}},
+}
+JOBS = []
 
 
 def seed():
@@ -83,6 +107,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         query = dict((k, v[0]) for k, v in parse_qs(url.query).items())
+        if url.path == "/v2/userdata":
+            return self.reply([{"type": "file", "name": "Orbit.json"}] if query.get("path") == "workflows" else [])
+        if unquote(url.path) == FLOW_PATH:
+            with LOCK:
+                return self.reply(FLOW)
+        if url.path == "/object_info/PreviewSong":
+            return self.reply({"PreviewSong": {"input": {"required": SCHEMA},
+                               "input_order": {"required": list(SCHEMA)}, "output_node": True}})
+        if url.path == "/queue":
+            with LOCK:
+                return self.reply({"queue_running": [], "queue_pending": JOBS})
         if url.path in ("/comfyroid/assets", "/view", "/comfyroid/archive", "/comfyroid/song"):
             kind = query.get("type")
             if kind not in ROOTS:
@@ -125,6 +160,31 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
+        url = urlsplit(self.path)
+        if unquote(url.path) in (FLOW_PATH, "/prompt"):
+            if self.headers.get_content_type() != "application/json":
+                return self.send_error(415)
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 1024 * 1024:
+                    return self.send_error(413)
+                data = json.loads(self.rfile.read(size))
+                with LOCK:
+                    if url.path == "/prompt":
+                        node = data["prompt"]["1"]
+                        if node["class_type"] != "PreviewSong" or set(node["inputs"]) != set(SCHEMA):
+                            return self.send_error(400)
+                        number = JOBS[-1][0] + 1 if JOBS else 1
+                        receipt = f"demo-{number}"
+                        JOBS.append([number, receipt, {}])
+                        del JOBS[:-20]
+                        return self.reply({"prompt_id": receipt, "node_errors": {}})
+                    if data["nodes"] != FLOW["nodes"] or data["links"] != FLOW["links"]:
+                        return self.send_error(409)
+                    FLOW["extra"]["comfyroid"]["appFlow"] = data["extra"]["comfyroid"]["appFlow"]
+                    return self.reply("workflows/Orbit.json")
+            except (KeyError, TypeError, ValueError):
+                return self.send_error(400)
         if self.path not in ("/comfyroid/asset", "/comfyroid/transfer", "/comfyroid/delete-all") or self.headers.get_content_type() != "application/json":
             return self.send_error(400)
         try:
