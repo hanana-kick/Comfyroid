@@ -13,3 +13,5 @@ python3 -B server/preview_demo/preview.py
 처음 실행하면 `samples`의 복사본이 생성됨(`output`)과 가져옴(`input`)에 나타납니다. 미리보기에서 보관하면 `comfyroid_archive`로 이동합니다. 두 탭의 전체 삭제를 테스트해도 보관 파일과 `samples` 원본은 유지됩니다. 변경은 재시작해도 유지됩니다. 초기화하려면 서버를 중지하고 세 폴더를 다른 이름으로 옮긴 뒤 다시 실행하세요. 이 폴더에 개인 파일을 두지 마세요.
 
 macOS에서 `com.comfyroid.preview`라는 이름으로 실행한 백그라운드 데모는 `launchctl remove com.comfyroid.preview`로 중지할 수 있습니다. 기기의 포트 연결은 `adb reverse --remove tcp:18468`로 해제합니다.
+
+테스트할 ZIP 형식의 `.song` 파일을 `output`에 넣으면 앱에서 내부 FLAC을 재생할 수 있습니다. 데모 서버는 FLAC 크기를 32 MiB로 제한합니다.

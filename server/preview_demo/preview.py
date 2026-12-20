@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "comfyroid_images"))
-from management import ImageError, asset_listing, delete_all, manage_asset, transfer_asset
+from management import ImageError, asset_listing, delete_all, manage_asset, open_song, transfer_asset
 
 ROOT = HERE / "output"
 ROOTS = {"output": ROOT, "input": HERE / "input", "archive": HERE / "comfyroid_archive"}
@@ -83,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         query = dict((k, v[0]) for k, v in parse_qs(url.query).items())
-        if url.path in ("/comfyroid/assets", "/view", "/comfyroid/archive"):
+        if url.path in ("/comfyroid/assets", "/view", "/comfyroid/archive", "/comfyroid/song"):
             kind = query.get("type")
             if kind not in ROOTS:
                 return self.send_error(400)
@@ -93,11 +93,22 @@ class Handler(BaseHTTPRequestHandler):
                 listing = asset_listing(ROOTS[kind], kind)
                 if url.path == "/comfyroid/assets":
                     return self.reply(dict(listing, can_remove=True))
-                if (url.path == "/comfyroid/archive") != (kind == "archive"):
+                if url.path != "/comfyroid/song" and (url.path == "/comfyroid/archive") != (kind == "archive"):
                     return self.send_error(400)
                 if (folder, name) not in {(f["subfolder"], f["filename"]) for f in listing["files"]}:
                     return self.send_error(404)
-                data = (ROOTS[kind] / folder / name).read_bytes()
+                if url.path == "/comfyroid/song":
+                    try:
+                        raw, audio, size = open_song(ROOTS[kind], query)
+                        with raw, audio:
+                            if size > 32 * 1024 * 1024:
+                                return self.send_error(413)
+                            data = audio.read()
+                        name = "mix.flac"
+                    except ImageError as exc:
+                        return self.send_error(exc.status)
+                else:
+                    data = (ROOTS[kind] / folder / name).read_bytes()
             mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
             match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
             if not match:
