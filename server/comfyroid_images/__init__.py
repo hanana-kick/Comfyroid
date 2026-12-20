@@ -11,7 +11,7 @@ import folder_paths
 from server import PromptServer
 
 from .management import (ImageError, album_asset, archive_path, asset_listing, check_roots,
-                         delete_all, inputs_enabled, manage_asset, open_song, transfer_asset)
+                         delete_all, inputs_enabled, manage_asset, open_song, song_lyrics, transfer_asset)
 
 NODE_CLASS_MAPPINGS = {}
 routes = PromptServer.instance.routes
@@ -111,6 +111,12 @@ def transfer(roots, body):
 @storage_operation
 def clear_assets(roots, body):
     return web.json_response({"success": True, "deleted": delete_all(roots, body)})
+
+
+@routes.get("/comfyroid/song/lyrics")
+@storage_operation
+def lyrics(roots, body):
+    return web.Response(text=song_lyrics(roots[body["type"]], body), headers={"Cache-Control": "no-store"})
 
 
 @routes.get("/comfyroid/song")

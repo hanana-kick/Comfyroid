@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-from management import ImageError, list_assets, open_song, transfer_asset
+from management import ImageError, list_assets, open_song, song_lyrics, transfer_asset
 
 
 class SongTests(unittest.TestCase):
@@ -16,6 +16,20 @@ class SongTests(unittest.TestCase):
         self.path = self.roots["output"] / "Orbit.SONG"
         self.query = dict(type="output", filename=self.path.name)
         self.mix = b"fLaC" + bytes(range(256)) * 1024
+
+    def test_lyrics(self):
+        for files, expected in [
+            ({"Orbit.TXT": "\ufeff첫 줄\n둘째 줄", "metadata.json": '{"lyrics":"old"}'}, "첫 줄\n둘째 줄"),
+            ({"lyrics.txt": "a" * 262145, "metadata.json": '{"lyrics":"노래"}'}, "노래"),
+            ({"raw/lyrics.txt": "ignored", "metadata.json": "invalid"}, ""),
+            ({"lyrics.txt": b"\xff", "song.json": '{"metadata":{"lyrics":"verse"}}'}, "verse"),
+        ]:
+            with ZipFile(self.path, "w", compression=ZIP_DEFLATED) as package:
+                for name, value in files.items():
+                    package.writestr(name, value)
+            self.assertEqual(song_lyrics(self.path.parent, self.query), expected)
+        with self.assertRaises(ImageError):
+            song_lyrics(self.path.parent, dict(self.query, subfolder=".."))
 
     def test_main_track_and_seek(self):
         for compression in (ZIP_STORED, ZIP_DEFLATED):

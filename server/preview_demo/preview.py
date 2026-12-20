@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit, unquote
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "comfyroid_images"))
-from management import ImageError, album_asset, asset_listing, delete_all, manage_asset, open_song, transfer_asset
+from management import ImageError, album_asset, asset_listing, delete_all, manage_asset, open_song, song_lyrics, transfer_asset
 
 ROOT = HERE / "output"
 ROOTS = {"output": ROOT, "input": HERE / "input", "archive": HERE / "comfyroid_archive"}
@@ -118,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/queue":
             with LOCK:
                 return self.reply({"queue_running": [], "queue_pending": JOBS})
-        if url.path in ("/comfyroid/assets", "/view", "/comfyroid/archive", "/comfyroid/song"):
+        if url.path in ("/comfyroid/assets", "/view", "/comfyroid/archive", "/comfyroid/song", "/comfyroid/song/lyrics"):
             kind = query.get("type")
             if kind not in ROOTS:
                 return self.send_error(400)
@@ -128,6 +128,11 @@ class Handler(BaseHTTPRequestHandler):
                 listing = asset_listing(ROOTS[kind], kind)
                 if url.path == "/comfyroid/assets":
                     return self.reply(dict(listing, can_remove=True))
+                if url.path == "/comfyroid/song/lyrics":
+                    try:
+                        return self.send_data(song_lyrics(ROOTS[kind], query).encode(), "text/plain; charset=utf-8", 200)
+                    except ImageError as exc:
+                        return self.send_error(exc.status)
                 if url.path != "/comfyroid/song" and (url.path == "/comfyroid/archive") != (kind == "archive"):
                     return self.send_error(400)
                 if (folder, name) not in {(f["subfolder"], f["filename"]) for f in listing["files"]}:

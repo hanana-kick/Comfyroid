@@ -258,8 +258,7 @@ def archive_path(root, query):
     return os.path.join(root, *parts, name)
 
 
-def open_song(root, query):
-    """Return the package stream, seekable FLAC member and audio size. Close both streams."""
+def _song_stream(root, query):
     parts, name = _asset_parts(query)
     if not name.lower().endswith(".song"):
         raise ImageError(400, "Expected a song package")
@@ -270,6 +269,54 @@ def open_song(root, query):
             raise ImageError(400, "Expected a regular song file")
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         raw = os.fdopen(os.open(source, flags, dir_fd=fd), "rb")
+    return raw, name
+
+
+def song_lyrics(root, query):
+    raw, name = _song_stream(root, query)
+    limit = 256 * 1024
+    stem = name[:-5].casefold()
+    try:
+        with raw, zipfile.ZipFile(raw) as package:
+            members = {m.filename.casefold(): m for m in package.infolist()
+                       if "/" not in m.filename and "\\" not in m.filename and not m.filename.startswith(".")}
+            candidates = [stem + ".lyrics.txt", "lyrics.txt", stem + ".txt", stem + ".lrc", "lyrics.lrc",
+                          "lyrics.json", "metadata.json", stem + ".json", "song.json", "meta.json"]
+            # A package can be renamed after creation.
+            for suffix in (".txt", ".lrc", ".json"):
+                names = [key for key in members if key.endswith(suffix)]
+                if len(names) == 1:
+                    candidates.extend(names)
+            for key in dict.fromkeys(candidates):
+                entry = members.get(key)
+                if (not entry or entry.flag_bits & 1 or entry.file_size > limit
+                        or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                    continue
+                try:
+                    with package.open(entry) as stream:
+                        data = stream.read(limit + 1)
+                    if len(data) > limit:
+                        continue
+                    text = data.decode("utf-8-sig")
+                    if key.endswith(".json"):
+                        obj = json.loads(text)
+                        if not isinstance(obj, dict):
+                            continue
+                        text = obj.get("lyrics")
+                        if not text and isinstance(obj.get("metadata"), dict):
+                            text = obj["metadata"].get("lyrics")
+                    if isinstance(text, str) and text.strip():
+                        return text.strip()
+                except (ValueError, RecursionError):
+                    continue
+            return ""
+    except (zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError, UnicodeError) as exc:
+        raise ImageError(422, "Invalid song package") from exc
+
+
+def open_song(root, query):
+    """Return the package stream, seekable FLAC member and audio size. Close both streams."""
+    raw, name = _song_stream(root, query)
     try:
         # The caller owns both streams. No member is written to disk.
         with zipfile.ZipFile(raw) as package:

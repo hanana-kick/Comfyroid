@@ -44,3 +44,5 @@ swift run --package-path desktop Comfyroid
 애셋 목록에는 서버 확장이 필요합니다. 이미지와 영상은 확대할 수 있고 음악은 앨범 커버가 있으면 함께 표시합니다. `.song` 재생에는 확장 v1.2.0 이상의 FLAC 경로를 사용합니다. 원본 저장은 `.song` 전체를 내려받습니다. 텍스트는 최대 2 MiB까지 표시합니다. OBJ 등 지원되는 모델은 드래그로 회전하고 시점을 초기화할 수 있습니다. 미디어와 모델 지원 범위는 macOS 디코더와 SceneKit, Model I/O에 따릅니다. [로컬 데모](server/preview_demo/README.md)에서 실제 생성 없이 편집과 실행 요청을 시험할 수 있습니다.
 
 로컬 데모가 실행 중일 때 `COMFYROID_DEMO=1 swift test --package-path desktop`으로 읽기 전용 연결 테스트를 포함할 수 있습니다. 패키징과 배포는 [릴리즈 안내](RELEASE.md)를 참조하세요.
+
+Android와 macOS에서 `.song`을 열면 가사를 스크롤하고 커버와 전환할 수 있습니다. 가사 조회에는 이 저장소의 `/comfyroid/song/lyrics`를 지원하는 서버 확장 설치와 재시작이 필요합니다. 가사가 없거나 조회할 수 없으면 기존 미리보기를 유지합니다.

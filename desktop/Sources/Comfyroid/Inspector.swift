@@ -98,6 +98,8 @@ private struct PreviewSurface: View {
     let item: Item
     let retry: () -> Void
     @State private var player: AVPlayer?
+    @State private var lyrics = ""
+    @State private var showLyrics = true
     @State private var artwork: NSImage?
     @State private var text: String?
     @State private var local: URL?
@@ -127,13 +129,33 @@ private struct PreviewSurface: View {
             }
         }
         .task(id: url) { await prepare() }
+        .task(id: url) {
+            guard item.ext == "song" else { return }
+            let endpoint = url.appending(path: "lyrics")
+            guard let (bytes, response) = try? await URLSession.shared.bytes(from: endpoint),
+                  (response as? HTTPURLResponse)?.statusCode == 200, response.mimeType == "text/plain" else { return }
+            var data = Data()
+            do {
+                for try await byte in bytes {
+                    guard data.count < 256 * 1024 else { return }
+                    data.append(byte)
+                }
+                try Task.checkCancellation()
+                lyrics = String(data: data, encoding: .utf8) ?? ""
+            } catch { return }
+        }
         .onDisappear { cleanup() }
     }
 
     private func audio(_ player: AVPlayer) -> some View {
         VStack(spacing: 16) {
             Spacer(minLength: 0)
-            if let artwork {
+            if !lyrics.isEmpty && showLyrics {
+                ScrollView {
+                    Text(lyrics).textSelection(.enabled).font(.title3).lineSpacing(5)
+                        .frame(maxWidth: .infinity).padding()
+                }.frame(maxWidth: 520)
+            } else if let artwork {
                 Image(nsImage: artwork).resizable().aspectRatio(contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 18))
                     .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
@@ -145,6 +167,12 @@ private struct PreviewSurface: View {
                 Text(title.isEmpty ? (item.name as NSString).deletingPathExtension : title)
                     .font(.title2.bold()).lineLimit(2)
                 if !artist.isEmpty { Text(artist).foregroundStyle(.secondary) }
+            }
+            if !lyrics.isEmpty {
+                Picker("보기", selection: $showLyrics) {
+                    Text("커버").tag(false)
+                    Text("가사").tag(true)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 150)
             }
             AudioControls(player: player)
                 .frame(maxWidth: 480).fixedSize(horizontal: false, vertical: true)

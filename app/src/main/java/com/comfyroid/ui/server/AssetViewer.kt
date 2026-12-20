@@ -142,6 +142,19 @@ private fun Player(file: ComfyImage, url: String, stamp: Long?, active: Boolean,
     controls: Boolean, toggle: () -> Unit, info: () -> Unit,
 ) {
     val video = file.kind == AssetKind.Video
+    val song = file.extension == "song"
+    var showLyrics by remember(url, stamp) { mutableStateOf(song) }
+    val lyrics by produceState<String?>(null, url, stamp, active) {
+        if (song && active) {
+            value = try {
+                AssetPreview.lyrics(url)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ""
+            }
+        }
+    }
     val player = remember(url) { MediaPlayer() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var ready by remember { mutableStateOf(false) }
@@ -257,7 +270,12 @@ private fun Player(file: ComfyImage, url: String, stamp: Long?, active: Boolean,
                 ),
                 contentAlignment = Alignment.Center,
             ) {
-                PreviewContent(file, url, stamp, full = true) { preview ->
+                if (showLyrics && !lyrics.isNullOrBlank()) {
+                    SelectionContainer {
+                        Text(lyrics.orEmpty(), Modifier.verticalScroll(rememberScrollState()),
+                            color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                    }
+                } else PreviewContent(file, url, stamp, full = true) { preview ->
                     preview.bitmap?.let {
                         Image(it.asImageBitmap(), file.filename, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                     }
@@ -280,7 +298,15 @@ private fun Player(file: ComfyImage, url: String, stamp: Long?, active: Boolean,
                     Text(timeLabel(position))
                     Text(timeLabel(duration))
                 }
-                if (!video) button()
+                if (!video) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    button()
+                    if (!lyrics.isNullOrBlank()) TextButton(
+                        onClick = { showLyrics = !showLyrics }, modifier = Modifier.align(Alignment.CenterEnd)
+                    ) {
+                        Text(stringResource(if (showLyrics) R.string.song_cover else R.string.song_lyrics),
+                            color = Color.White)
+                    }
+                }
             }
         }
     }

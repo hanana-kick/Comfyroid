@@ -97,4 +97,6 @@
     <string name="asset_preview_audio">Waveform preview</string>
     <string name="asset_select">Select asset</string>
     <string name="asset_none">None</string>
+    <string name="song_lyrics">Lyrics</string>
+    <string name="song_cover">Cover</string>
 </resources>

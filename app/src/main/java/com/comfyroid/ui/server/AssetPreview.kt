@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 internal data class Preview(
     val bitmap: Bitmap? = null,
@@ -66,6 +67,17 @@ internal object AssetPreview {
                 if (!full || file.kind == AssetKind.Audio) cache.put(key, result)
                 result
             }
+        }
+    }
+
+    suspend fun lyrics(url: String): String = withContext(Dispatchers.IO) {
+        val endpoint = url.toHttpUrl().newBuilder().addPathSegment("lyrics").build()
+        val request = Request.Builder().url(endpoint).build()
+        client.newCall(request).execute().use { response ->
+            check(response.isSuccessful && response.body.contentType()?.subtype == "plain")
+            val source = response.body.source()
+            check(!source.request(256 * 1024L + 1))
+            source.readUtf8().trim()
         }
     }
 

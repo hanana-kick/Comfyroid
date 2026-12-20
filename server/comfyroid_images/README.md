@@ -48,3 +48,7 @@ ComfyUI-HanaMusic과 함께 설치하면 ComfyroidAlbum 노드를 사용할 수 
 완성본을 output/albums에 저장한 뒤 곡 수와 파일을 확인하고 선택한 원본을 comfyroid_archive/output/albums/앨범명에 모읍니다. 맥 앱에는 보관 아래 앨범명으로 표시됩니다. 기존 보관곡도 같은 폴더로 옮기며 같은 파일명이 있으면 번호를 붙입니다. 복사본과 원본의 내용이 일치할 때만 앨범 준비용 곡 복사본을 정리합니다. 커버 이미지는 이동하지 않습니다.
 
 가져온 원본의 이동에는 입력 삭제 권한이 필요합니다. 보관과 원본 저장소는 하드 링크를 지원하는 동일 파일 시스템에 있어야 합니다. 이동에 실패해도 이미 생성된 앨범은 유지됩니다. 보관한 원본을 복원하면 output/albums/앨범명으로 돌아갑니다.
+
+### 노래 가사
+
+`GET /comfyroid/song/lyrics`는 재생과 동일한 쿼리로 최상위 UTF-8 가사(최대 256 KiB)를 반환합니다. 곡명.lyrics.txt, lyrics.txt, 곡명.txt, LRC, metadata.json 등의 lyrics 또는 metadata.lyrics 순으로 확인합니다. 가사가 없으면 빈 텍스트를 반환합니다.

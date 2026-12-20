@@ -95,4 +95,6 @@
     <string name="asset_preview_audio">파형 미리보기</string>
     <string name="asset_select">애셋 선택</string>
     <string name="asset_none">선택 안 함</string>
+    <string name="song_lyrics">가사</string>
+    <string name="song_cover">커버</string>
 </resources>
