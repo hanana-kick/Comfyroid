@@ -64,7 +64,8 @@ struct Workspace: View {
     private var client: ComfyClient? { server.flatMap { try? ComfyClient($0) } }
     private var current: Library { page ?? .app }
     private var results: [Item] {
-        search.isEmpty ? rows : rows.filter {
+        let visible = current == .archive ? Item.archiveContents(rows, folder: folder, searching: !search.isEmpty) : rows
+        return search.isEmpty ? visible : visible.filter {
             $0.name.localizedCaseInsensitiveContains(search) || $0.subtitle.localizedCaseInsensitiveContains(search)
         }
     }
@@ -155,7 +156,7 @@ struct Workspace: View {
         }
         .onChange(of: page) { folder = ""; search = ""; selected = nil }
         .onChange(of: selected) {
-            if let row = rows.first(where: { $0.id == selected }), row.kind == .folder {
+            if let row = results.first(where: { $0.id == selected }), row.kind == .folder {
                 folder = row.path
                 selected = nil
                 search = ""

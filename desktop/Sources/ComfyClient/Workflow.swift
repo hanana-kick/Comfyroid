@@ -168,7 +168,7 @@ public struct Workflow: Sendable {
         return try JSONSerialization.data(withJSONObject: root)
     }
 
-    func request(_ changes: [String: String]) throws -> Data {
+    func request(_ changes: [String: String], archiveAlbum: Bool = false) throws -> Data {
         var root = try object(source)
         guard var nodes = root["nodes"] as? [Object] else { throw ClientError.unexpected }
         let values = defaults.merging(changes) { _, new in new }
@@ -183,7 +183,14 @@ public struct Workflow: Sendable {
             nodes[i]["widgets_values"] = widgets
         }
         root["nodes"] = nodes
-        let prompt = try Compiler(root, schemas: schemas).prompt(root)
+        var prompt = try Compiler(root, schemas: schemas).prompt(root)
+        if archiveAlbum {
+            for (id, entry) in prompt {
+                guard var node = entry as? Object, node["class_type"] as? String == "HanaMusicAlbum" else { continue }
+                node["class_type"] = "ComfyroidAlbum"
+                prompt[id] = node
+            }
+        }
         return try JSONSerialization.data(withJSONObject: [
             "client_id": UUID().uuidString, "prompt": prompt, "extra_data": ["extra_pnginfo": ["workflow": root]]
         ])

@@ -83,6 +83,10 @@ func serverDryRun() async throws {
     let payload = try object(flow.request([tracks.id: order, cover.id: "art/cover.png"]))
     let inputs = try #require((payload["prompt"] as? [String:Object])?["1"]?["inputs"] as? Object)
     #expect(inputs["songs"] as? String == order)
+    let archived = try object(flow.request([tracks.id: order], archiveAlbum: true))
+    #expect((archived["prompt"] as? [String:Object])?["1"]?["class_type"] as? String == "ComfyroidAlbum")
+    #expect((payload["prompt"] as? [String:Object])?["1"]?["class_type"] as? String == "HanaMusicAlbum")
+    #expect(try object(flow.source)["nodes"] is [Object])
     #expect(inputs["cover_file"] as? String == "art/cover.png")
 }
 
@@ -99,4 +103,16 @@ func albumFixture() async throws {
             #expect(targets.contains { role.directPath($0, from: role.destination) == path })
         }
     }
+}
+
+@Test func archiveAlbumNavigation() {
+    let tracks = ["output/albums/여름/02.song", "output/albums/여름/01.song", "input/demo.song",
+                  "output/albums/여름밤/03.song"].map { path in
+        Item(id: path, name: (path as NSString).lastPathComponent, kind: .asset, path: path)
+    }
+    let root = Item.archiveContents(tracks, folder: "", searching: false)
+    #expect(root.map(\.name) == ["여름", "demo.song", "여름밤"])
+    #expect(root.first?.kind == .folder)
+    #expect(Item.archiveContents(tracks, folder: "여름", searching: false).map(\.name) == ["01.song", "02.song"])
+    #expect(Item.archiveContents(tracks, folder: "", searching: true).count == 4)
 }

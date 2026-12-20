@@ -81,8 +81,14 @@ extension ComfyClient {
         return try Workflow(path: workflow.path, source: verified, schemas: workflow.schemas)
     }
 
-    public func enqueue(_ workflow: Workflow, values: [String:String]) async throws -> String {
-        let body = try workflow.request(values)
+    public func enqueue(_ workflow: Workflow, values: [String:String], archiveAlbum: Bool = false) async throws -> String {
+        let body = try workflow.request(values, archiveAlbum: archiveAlbum)
+        if archiveAlbum {
+            let schema = try await fetch(base.appending(path: "object_info/ComfyroidAlbum"))
+            guard try object(schema)["ComfyroidAlbum"] != nil else {
+                throw FlowError("자동 보관에는 ComfyUI-Comfyroid 확장 업데이트와 서버 재시작이 필요합니다. 원본을 유지하려면 자동 보관을 끄세요.")
+            }
+        }
         let result = try await post(base.appending(path: "prompt"), data: body)
         guard let id = try object(result)["prompt_id"] as? String, !id.isEmpty else {
             throw FlowError("작업 ID가 없습니다. 다시 실행하기 전에 큐를 확인하세요.")

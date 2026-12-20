@@ -11,6 +11,7 @@ struct FlowPane: View {
     @State private var values: [String:String] = [:]
     @State private var editing = false
     @State private var busy = false
+    @State private var archiveAlbum = true
     @State private var uploading = false
     @State private var error: String?
     @State private var receipt: String?
@@ -40,6 +41,15 @@ struct FlowPane: View {
                             if workflow.layout.sections.flatMap(\.fields).isEmpty {
                                 ContentUnavailableView("입력 항목 없음", systemImage: "slider.horizontal.3",
                                                        description: Text("현재 워크플로우의 설정으로 실행할 수 있습니다."))
+                            }
+                            if workflow.fields.values.contains(where: { $0.albumAsset == .songs }) {
+                                Toggle(isOn: $archiveAlbum) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("앨범 생성 후 원본 곡 자동 보관").fontWeight(.medium)
+                                        Text("선택한 원본을 보관의 앨범명 폴더로 옮깁니다. 완성본은 생성됨에 남습니다.")
+                                            .font(.callout).foregroundStyle(.secondary)
+                                    }
+                                }.toggleStyle(.switch)
                             }
                             ForEach(workflow.layout.sections.indices, id: \.self) { i in
                                 let group = workflow.layout.sections[i]
@@ -145,9 +155,10 @@ struct FlowPane: View {
         guard !busy else { return }
         busy = true; receipt = nil; error = nil
         let snapshot = values
+        let archive = archiveAlbum && flow.fields.values.contains { $0.albumAsset == .songs }
         Task {
             defer { busy = false }
-            do { receipt = try await client.enqueue(flow, values: snapshot) }
+            do { receipt = try await client.enqueue(flow, values: snapshot, archiveAlbum: archive) }
             catch { self.error = error.localizedDescription }
         }
     }

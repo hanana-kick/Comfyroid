@@ -199,3 +199,24 @@ public struct ComfyClient: Sendable {
                      links: (json["links"] as? [Any])?.count ?? 0)
     }
 }
+
+extension Item {
+    // Keep the original asset paths for playback and for the flat album picker.
+    public static func archiveContents(_ items: [Item], folder: String, searching: Bool) -> [Item] {
+        let prefix = "output/albums/"
+        if !folder.isEmpty {
+            return items.filter { $0.path.hasPrefix(prefix + folder + "/") }
+                .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        }
+        if searching { return items }
+        var seen = Set<String>()
+        return items.compactMap { item in
+            guard item.path.hasPrefix(prefix) else { return item }
+            let parts = item.path.dropFirst(prefix.count).split(separator: "/")
+            guard parts.count > 1 else { return item }
+            let name = String(parts[0])
+            guard seen.insert(name).inserted else { return nil }
+            return Item(id: prefix + name + "/", name: name, kind: .folder, subtitle: "앨범", path: name)
+        }
+    }
+}
