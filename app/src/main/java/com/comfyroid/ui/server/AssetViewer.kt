@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -239,8 +241,22 @@ private fun Player(file: ComfyImage, url: String, stamp: Long?, active: Boolean,
             }
             AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut()) { button() }
         } else {
-            Box(Modifier.fillMaxSize().safeDrawingPadding().padding(start = 24.dp, end = 24.dp, top = 80.dp, bottom = 260.dp),
-                contentAlignment = Alignment.Center) {
+            val reveal by animateFloatAsState(
+                targetValue = if (controls) 1f else 0f,
+                animationSpec = tween(280),
+                label = "Audio artwork position",
+            )
+            val insets = WindowInsets.safeDrawing.asPaddingValues()
+            val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+            Box(
+                Modifier.fillMaxSize().padding(
+                    start = (24.dp + insets.calculateStartPadding(direction)) * reveal,
+                    end = (24.dp + insets.calculateEndPadding(direction)) * reveal,
+                    top = (80.dp + insets.calculateTopPadding()) * reveal,
+                    bottom = (260.dp + insets.calculateBottomPadding()) * reveal,
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
                 PreviewContent(file, url, stamp, full = true) { preview ->
                     preview.bitmap?.let {
                         Image(it.asImageBitmap(), file.filename, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
