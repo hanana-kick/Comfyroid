@@ -126,8 +126,12 @@ internal fun AssetTile(file: ComfyImage, url: String, stamp: Long?, modifier: Mo
             PreviewContent(file, url, stamp) { preview ->
                 preview.bitmap?.let {
                     Image(it.asImageBitmap(), file.filename,
-                        if (video) Modifier.fillMaxSize() else Modifier.fillMaxSize().padding(top = 12.dp, bottom = 30.dp),
-                        contentScale = if (video) ContentScale.Crop else ContentScale.Fit)
+                        when {
+                            video -> Modifier.fillMaxSize()
+                            file.kind == AssetKind.Audio -> Modifier.fillMaxSize().padding(bottom = 42.dp)
+                            else -> Modifier.fillMaxSize().padding(top = 12.dp, bottom = 30.dp)
+                        },
+                        contentScale = if (video || file.kind == AssetKind.Audio) ContentScale.Crop else ContentScale.Fit)
                 }
                 preview.peaks?.let { Waveform(it, Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 14.dp)) }
                 preview.text?.let {

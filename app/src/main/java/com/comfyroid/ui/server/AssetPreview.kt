@@ -1,6 +1,7 @@
 package com.comfyroid.ui.server
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -27,20 +28,25 @@ internal data class Preview(
     val text: String? = null,
     val truncated: Boolean = false,
     val mesh: Mesh? = null,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
 )
 
 internal object AssetPreview {
     private val client = OkHttpClient()
     private val slots = Semaphore(2)
-    private val cache = LruCache<String, Preview>(32)
+    private val cache = object : LruCache<String, Preview>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Preview) = (value.bitmap?.allocationByteCount ?: 0) + 8192
+    }
 
     suspend fun load(file: ComfyImage, url: String, stamp: Long?, full: Boolean): Preview {
         val key = "$url#$stamp"
-        if (!full || file.kind == AssetKind.Audio) cache.get(key)?.let { return it }
+        if (!full || file.kind == AssetKind.Audio || file.kind == AssetKind.Video) cache.get(key)?.let { return it }
         return withContext(Dispatchers.IO) {
             slots.withPermit {
                 val result = when (file.kind) {
-                    AssetKind.Audio -> Preview(peaks = waveform(url))
+                    AssetKind.Audio -> audio(url)
                     AssetKind.Video -> Preview(bitmap = videoFrame(url))
                     AssetKind.Text -> {
                         val limit = if (full) 2 * 1024 * 1024 else 2048
@@ -78,6 +84,33 @@ internal object AssetPreview {
             }
             bytes.toByteArray()
         }
+    }
+
+    private suspend fun audio(url: String): Preview {
+        val reader = MediaMetadataRetriever()
+        val tags = try {
+            reader.setDataSource(url, emptyMap())
+            Preview(
+                bitmap = reader.embeddedPicture?.let { bytes ->
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                    options.inJustDecodeBounds = false
+                    while (max(options.outWidth, options.outHeight) / options.inSampleSize > 1024) {
+                        options.inSampleSize *= 2
+                    }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                },
+                title = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                artist = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST),
+                album = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+            )
+        } catch (_: Exception) {
+            Preview()
+        } finally {
+            reader.release()
+        }
+        currentCoroutineContext().ensureActive()
+        return if (tags.bitmap != null) tags else tags.copy(peaks = waveform(url))
     }
 
     private fun videoFrame(url: String): Bitmap {
