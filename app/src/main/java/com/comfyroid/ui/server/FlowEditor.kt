@@ -34,8 +34,8 @@ internal fun FlowEditor(draft: FlowDraft, busy: Boolean, save: () -> Unit) {
     val scope = rememberCoroutineScope()
     val sections = rows.indices.filter { rows[it] is DraftRow.Heading }
     var section by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize().imePadding()) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(16.dp, 8.dp),
+    Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = navigationBarsContentPadding(top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item {
                 OutlinedTextField(draft.name, { draft.name = it }, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,

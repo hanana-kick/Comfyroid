@@ -61,7 +61,6 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
     val moving = vm.moveOrigin != null
     val busy = state.updatingCopies || (!local && state.isLoading)
     val colors = MaterialTheme.colorScheme
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (state.libraryError) ErrorCard(stringResource(R.string.flow_failed), vm::loadWorkflows, stringResource(R.string.library_error_title))
     vm.draft?.let {
         FlowEditor(it, busy) { vm.saveDraft(it) }
@@ -90,139 +89,142 @@ internal fun WorkflowLibrary(state: WorkflowsUiState, vm: ServerViewModel, onOpe
             Text(folder.ifEmpty { stringResource(R.string.flow_root) }, Modifier.fillMaxWidth().padding(20.dp, 10.dp),
                 color = colors.primary, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        AnimatedContent(
-            targetState = local,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            transitionSpec = {
-                val direction = if (targetState) -1 else 1
-                (slideInHorizontally(tween(300)) { direction * it } + fadeIn(tween(220))) togetherWith
-                    (slideOutHorizontally(tween(300)) { -direction * it } + fadeOut(tween(210)))
-            },
-            label = "Flow tabs",
-        ) { appPage ->
-            val pageFolder = vm.folderFor(appPage)
-            val pageFolders = if (appPage) appFolders else serverFolders
-            val pageKeys = if (appPage) copies.keys.toList() else serverKeys
-            val added = state.addedId?.takeIf { appPage && it in pageKeys }
-            val pop = remember(added) { Animatable(if (added == null) 1f else 0f) }
-            key(pageFolder) {
-                val list = rememberLazyListState()
-                LaunchedEffect(added) {
-                    if (added != null) {
-                        list.scrollToItem(pageFolders.size + pageKeys.indexOf(added))
-                        delay(225)
-                        pop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 380f))
-                        vm.consumeAdded(added)
-                    }
-                }
-                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(16.dp, 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(pageFolders) { path ->
-                        Surface(onClick = { vm.enterFolder(path) }, enabled = !busy && (selection == null || moving),
-                            color = colors.secondaryContainer, shape = MaterialTheme.shapes.large) {
-                            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(painterResource(R.drawable.ic_folder), null)
-                                Text(path.substringAfterLast('/'), Modifier.weight(1f).padding(horizontal = 12.dp))
-                                Icon(Icons.Default.KeyboardArrowRight, null)
-                            }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+            AnimatedContent(
+                targetState = local,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = {
+                    val direction = if (targetState) -1 else 1
+                    (slideInHorizontally(tween(300)) { direction * it } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(300)) { -direction * it } + fadeOut(tween(210)))
+                },
+                label = "Flow tabs",
+            ) { appPage ->
+                val pageFolder = vm.folderFor(appPage)
+                val pageFolders = if (appPage) appFolders else serverFolders
+                val pageKeys = if (appPage) copies.keys.toList() else serverKeys
+                val added = state.addedId?.takeIf { appPage && it in pageKeys }
+                val pop = remember(added) { Animatable(if (added == null) 1f else 0f) }
+                key(pageFolder) {
+                    val list = rememberLazyListState()
+                    LaunchedEffect(added) {
+                        if (added != null) {
+                            list.scrollToItem(pageFolders.size + pageKeys.indexOf(added))
+                            delay(225)
+                            pop.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = 380f))
+                            vm.consumeAdded(added)
                         }
                     }
-                    if (!moving) items(pageKeys, key = { it }) { id ->
-                        val copy = if (appPage) copies[id] else null
-                        val selected = selection?.contains(id) == true
-                        Surface(modifier = if (id != added) Modifier else Modifier.graphicsLayer {
-                            scaleX = pop.value
-                            scaleY = pop.value
-                            alpha = pop.value.coerceIn(0f, 1f)
-                        }, onClick = {
-                            if (selection == null) onOpen(copy?.sourcePath ?: id, copy?.id)
-                            else vm.selection = if (selected) selection - id else selection + id
-                        }, enabled = !busy, shape = MaterialTheme.shapes.large,
-                            color = if (selected) colors.primaryContainer else colors.surfaceContainerLow) {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 16.dp, end = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Icon(painterResource(R.drawable.ic_workflow), null, tint = colors.primary)
-                                Text(copy?.name ?: id.substringAfterLast('/').removeSuffix(".json"),
-                                    Modifier.weight(1f).padding(12.dp), maxLines = 3, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.titleSmall)
-                                when {
-                                    selection != null -> Checkbox(selected, null, Modifier.padding(12.dp))
-                                    appPage -> Icon(Icons.Default.KeyboardArrowRight, null, Modifier.padding(10.dp))
-                                    else -> IconButton({ vm.importServerFlow(id) }, enabled = !busy) {
-                                        Icon(Icons.Default.Add, stringResource(R.string.library_add), tint = colors.primary)
+                    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = navigationBarsContentPadding(top = 10.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(pageFolders) { path ->
+                            Surface(onClick = { vm.enterFolder(path) }, enabled = !busy && (selection == null || moving),
+                                color = colors.secondaryContainer, shape = MaterialTheme.shapes.large) {
+                                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(painterResource(R.drawable.ic_folder), null)
+                                    Text(path.substringAfterLast('/'), Modifier.weight(1f).padding(horizontal = 12.dp))
+                                    Icon(Icons.Default.KeyboardArrowRight, null)
+                                }
+                            }
+                        }
+                        if (!moving) items(pageKeys, key = { it }) { id ->
+                            val copy = if (appPage) copies[id] else null
+                            val selected = selection?.contains(id) == true
+                            Surface(modifier = if (id != added) Modifier else Modifier.graphicsLayer {
+                                scaleX = pop.value
+                                scaleY = pop.value
+                                alpha = pop.value.coerceIn(0f, 1f)
+                            }, onClick = {
+                                if (selection == null) onOpen(copy?.sourcePath ?: id, copy?.id)
+                                else vm.selection = if (selected) selection - id else selection + id
+                            }, enabled = !busy, shape = MaterialTheme.shapes.large,
+                                color = if (selected) colors.primaryContainer else colors.surfaceContainerLow) {
+                                Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 16.dp, end = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(painterResource(R.drawable.ic_workflow), null, tint = colors.primary)
+                                    Text(copy?.name ?: id.substringAfterLast('/').removeSuffix(".json"),
+                                        Modifier.weight(1f).padding(12.dp), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleSmall)
+                                    when {
+                                        selection != null -> Checkbox(selected, null, Modifier.padding(12.dp))
+                                        appPage -> Icon(Icons.Default.KeyboardArrowRight, null, Modifier.padding(10.dp))
+                                        else -> IconButton({ vm.importServerFlow(id) }, enabled = !busy) {
+                                            Icon(Icons.Default.Add, stringResource(R.string.library_add), tint = colors.primary)
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    if (!busy && pageFolders.isEmpty() && (moving || pageKeys.isEmpty()) && (appPage || state.error == null)) item {
-                        Column(Modifier.fillParentMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center) {
-                            if (appPage && !moving) {
-                                Surface(
-                                    shape = MaterialShapes.Cookie9Sided.toShape(),
-                                    color = colors.primaryContainer,
-                                    modifier = Modifier.size(112.dp),
-                                    onClick = { vm.showAppTab(false) },
-                                ) {
-                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.library_import),
-                                            Modifier.size(52.dp), tint = colors.onPrimaryContainer)
+                        if (!busy && pageFolders.isEmpty() && (moving || pageKeys.isEmpty()) && (appPage || state.error == null)) item {
+                            Column(Modifier.fillParentMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center) {
+                                if (appPage && !moving) {
+                                    Surface(
+                                        shape = MaterialShapes.Cookie9Sided.toShape(),
+                                        color = colors.primaryContainer,
+                                        modifier = Modifier.size(112.dp),
+                                        onClick = { vm.showAppTab(false) },
+                                    ) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.library_import),
+                                                Modifier.size(52.dp), tint = colors.onPrimaryContainer)
+                                        }
                                     }
-                                }
-                                Text(stringResource(R.string.library_empty), Modifier.padding(top = 16.dp),
-                                    style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-                                Text(stringResource(R.string.library_help), Modifier.padding(vertical = 16.dp),
-                                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-                                    textAlign = TextAlign.Center)
-                                Button({ vm.showAppTab(false) }) { Text(stringResource(R.string.library_import)) }
-                            } else Text(stringResource(R.string.flow_empty))
+                                    Text(stringResource(R.string.library_empty), Modifier.padding(top = 16.dp),
+                                        style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+                                    Text(stringResource(R.string.library_help), Modifier.padding(vertical = 16.dp),
+                                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                                        textAlign = TextAlign.Center)
+                                    Button({ vm.showAppTab(false) }) { Text(stringResource(R.string.library_import)) }
+                                } else Text(stringResource(R.string.flow_empty))
+                            }
                         }
                     }
                 }
             }
-        }
-        FlowTools {
-            if (selection == null || moving) {
-                IconButton({ dialog = R.string.flow_folder }, enabled = !busy) {
-                    Icon(painterResource(R.drawable.ic_folder_add), stringResource(R.string.flow_folder))
-                }
-            }
-            when {
-                moving -> {
-                    TextButton(vm::cancelMove, enabled = !busy) { Text(stringResource(R.string.cancel)) }
-                    Button({ vm.manageSelection() }, enabled = !busy && folder != vm.moveOrigin && (local || state.error == null)) {
-                        Text(stringResource(R.string.flow_here))
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
+            FlowTools {
+                if (selection == null || moving) {
+                    IconButton({ dialog = R.string.flow_folder }, enabled = !busy) {
+                        Icon(painterResource(R.drawable.ic_folder_add), stringResource(R.string.flow_folder))
                     }
                 }
-                selection == null -> {
-                    if (local) TextButton({ importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy) {
-                        Text(stringResource(R.string.flow_import))
+                when {
+                    moving -> {
+                        TextButton(vm::cancelMove, enabled = !busy) { Text(stringResource(R.string.cancel)) }
+                        Button({ vm.manageSelection() }, enabled = !busy && folder != vm.moveOrigin && (local || state.error == null)) {
+                            Text(stringResource(R.string.flow_here))
+                        }
                     }
-                    IconButton({ vm.selection = emptySet() }, enabled = !busy && keys.isNotEmpty()) {
-                        Icon(Icons.Default.Edit, stringResource(R.string.flow_edit))
+                    selection == null -> {
+                        if (local) TextButton({ importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy) {
+                            Text(stringResource(R.string.flow_import))
+                        }
+                        IconButton({ vm.selection = emptySet() }, enabled = !busy && keys.isNotEmpty()) {
+                            Icon(Icons.Default.Edit, stringResource(R.string.flow_edit))
+                        }
                     }
-                }
-                else -> {
-                    IconButton({ vm.selection = null }, enabled = !busy) { Icon(Icons.Default.Close, stringResource(R.string.close)) }
-                    Text(selection.size.toString(), style = MaterialTheme.typography.labelLarge)
-                    IconButton({ vm.moveOrigin = folder }, enabled = !busy && selection.isNotEmpty()) {
-                        Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.flow_move))
-                    }
-                    if (local) IconButton({
-                        exportId = single
-                        exporter.launch(copies.getValue(single!!).name + ".json")
-                    }, enabled = !busy && single != null) {
-                        Icon(painterResource(R.drawable.ic_download), stringResource(R.string.flow_export))
-                    }
-                    IconButton({
-                        if (local) copies.getValue(single!!).let { vm.editLayout(it) }
-                        else dialog = R.string.library_rename
-                    }, enabled = !busy && single != null) {
-                        Icon(Icons.Default.Edit, stringResource(if (local) R.string.flow_edit else R.string.library_rename))
-                    }
-                    IconButton({ dialog = R.string.delete }, enabled = !busy && selection.isNotEmpty()) {
-                        Icon(Icons.Default.Delete, stringResource(R.string.delete))
+                    else -> {
+                        IconButton({ vm.selection = null }, enabled = !busy) { Icon(Icons.Default.Close, stringResource(R.string.close)) }
+                        Text(selection.size.toString(), style = MaterialTheme.typography.labelLarge)
+                        IconButton({ vm.moveOrigin = folder }, enabled = !busy && selection.isNotEmpty()) {
+                            Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.flow_move))
+                        }
+                        if (local) IconButton({
+                            exportId = single
+                            exporter.launch(copies.getValue(single!!).name + ".json")
+                        }, enabled = !busy && single != null) {
+                            Icon(painterResource(R.drawable.ic_download), stringResource(R.string.flow_export))
+                        }
+                        IconButton({
+                            if (local) copies.getValue(single!!).let { vm.editLayout(it) }
+                            else dialog = R.string.library_rename
+                        }, enabled = !busy && single != null) {
+                            Icon(Icons.Default.Edit, stringResource(if (local) R.string.flow_edit else R.string.library_rename))
+                        }
+                        IconButton({ dialog = R.string.delete }, enabled = !busy && selection.isNotEmpty()) {
+                            Icon(Icons.Default.Delete, stringResource(R.string.delete))
+                        }
                     }
                 }
             }
