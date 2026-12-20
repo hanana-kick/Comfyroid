@@ -115,7 +115,7 @@ private struct PreviewSurface: View {
                 } description: { Text(failure) } actions: { Button("다시 시도", action: retry) }
             } else if let player {
                 if item.isAudio { audio(player) }
-                else { magnified { PlayerView(player: player, audio: false) } }
+                else { magnified { PlayerView(player: player) } }
             } else if let artwork {
                 magnified { Image(nsImage: artwork).resizable().scaledToFit() }
             } else if let text {
@@ -146,8 +146,9 @@ private struct PreviewSurface: View {
                     .font(.title2.bold()).lineLimit(2)
                 if !artist.isEmpty { Text(artist).foregroundStyle(.secondary) }
             }
-            PlayerView(player: player, audio: true).frame(maxWidth: 550).frame(height: 68)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+            AudioControls(player: player)
+                .frame(maxWidth: 480).fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
             Spacer(minLength: 0)
         }.padding(32).frame(maxWidth: .infinity,maxHeight: .infinity)
         .background {
@@ -240,13 +241,69 @@ private struct PreviewSurface: View {
     }
 }
 
+private struct AudioControls: View {
+    let player: AVPlayer
+    @State private var scrub: Double?
+    @State private var volume: Float = 1
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            let length = player.currentItem?.duration.seconds ?? 0
+            let duration = length.isFinite ? max(0, length) : 0
+            let elapsed = player.currentTime().seconds
+            let position = min(duration, max(0, elapsed.isFinite ? elapsed : 0))
+            let playing = player.timeControlStatus != .paused
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    Text(clock(scrub ?? position))
+                    Slider(value: Binding(get: { scrub ?? position }, set: { scrub = $0 }),
+                           in: 0...max(duration, 0.001)) { editing in
+                        if !editing, let scrub {
+                            seek(scrub)
+                            self.scrub = nil
+                        }
+                    }
+                    .accessibilityLabel("재생 위치")
+                    .disabled(duration == 0)
+                    Text(clock(duration))
+                }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                HStack(spacing: 16) {
+                    Button("10초 뒤로", systemImage: "gobackward.10") { seek(max(0, position - 10)) }
+                    Button(playing ? "일시 정지" : "재생", systemImage: playing ? "pause.fill" : "play.fill") {
+                        if playing { player.pause() }
+                        else {
+                            if duration > 0 && position >= duration { seek(0) }
+                            player.play()
+                        }
+                    }.font(.title2).frame(width: 28)
+                    Button("10초 앞으로", systemImage: "goforward.10") { seek(min(duration, position + 10)) }
+                    Spacer(minLength: 0)
+                    Image(systemName: volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.body).frame(width: 18)
+                    Slider(value: $volume, in: 0...1)
+                        .frame(maxWidth: 92).accessibilityLabel("음량")
+                        .onChange(of: volume) { player.volume = volume }
+                }.font(.title3).buttonStyle(.plain).labelStyle(.iconOnly)
+            }.padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        }
+    }
+
+    private func seek(_ seconds: Double) {
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
 private struct PlayerView: NSViewRepresentable {
     let player: AVPlayer
-    let audio: Bool
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
-        view.controlsStyle = audio ? .floating : .inline
-        view.showsFullScreenToggleButton = !audio
+        view.controlsStyle = .inline
+        view.showsFullScreenToggleButton = true
         view.player = player
         return view
     }
