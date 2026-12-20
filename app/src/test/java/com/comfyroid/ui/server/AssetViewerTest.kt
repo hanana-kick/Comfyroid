@@ -25,6 +25,17 @@ class AssetViewerTest {
     }
 
     @Test
+    fun previewFollowsFilteredGridAndExpandsImageBatches() {
+        val files = listOf("a.png", "b.jpg", "c.flac", "d.obj", "e.txt").map { ComfyImage(it, "", "output") }
+        val batch = HistoryEntry("first", true, null, files.take(2))
+        val track = HistoryEntry("second", true, null, files.subList(2, 3))
+        val mesh = HistoryEntry("third", true, null, files.subList(3, 4))
+        val pages = previewPages(listOf(mesh, batch, track))
+        assertEquals(listOf(files[3], files[0], files[1], files[2]), pages.map { it.images.single() })
+        assertEquals(listOf("third", "first", "first", "second"), pages.map { it.promptId })
+    }
+
+    @Test
     fun objTriangulatesQuadsAndRotatesVisibleFaces() {
         val obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf -4/1 -3/2 -2/3 -1/4"
         val mesh = Mesh.parse(obj.toByteArray(), "obj")

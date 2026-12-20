@@ -1,6 +1,7 @@
 package com.comfyroid.ui.server
 
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,11 +20,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import com.comfyroid.data.comfy.isImageFile
+import com.comfyroid.data.comfy.kind
+import com.comfyroid.data.comfy.imageUrl
+import com.comfyroid.data.comfy.AssetKind
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
@@ -65,7 +74,9 @@ private enum class EditAction { Edit, Delete }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun ResultImageActions(
+internal fun PreviewActions(
+    previous: (() -> Unit)?,
+    next: (() -> Unit)?,
     viewModel: ServerViewModel,
     entry: HistoryEntry,
     image: ComfyImage,
@@ -74,6 +85,8 @@ internal fun ResultImageActions(
     onEdited: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val indexed = image.assetId != null
+    val mesh = image.kind == AssetKind.Mesh
     var action by remember(image) { mutableStateOf<EditAction?>(null) }
     var note by remember(entry.promptId, image) { mutableStateOf(viewModel.imageNote(entry.promptId, image)) }
     val app = LocalContext.current.applicationContext
@@ -95,19 +108,22 @@ internal fun ResultImageActions(
     ) { uri -> if (uri != null) download(uri) }
 
     Row(
-        modifier = modifier.navigationBarsPadding().padding(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.navigationBarsPadding().padding(horizontal = 4.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (mesh) FilledTonalIconButton(onClick = { previous?.invoke() }, enabled = previous != null) {
+            Icon(Icons.Default.KeyboardArrowLeft, stringResource(R.string.preview_previous))
+        }
         HorizontalFloatingToolbar(expanded = true) {
             IconButton(onClick = { onShowInfo(true) }) {
                 Icon(Icons.Filled.Info, stringResource(R.string.info))
             }
-            if (!entry.standalone) IconButton(
-                enabled = !downloading && image.type == "output",
+            IconButton(
+                enabled = !downloading && image.type in listOf("output", "input"),
                 onClick = { action = EditAction.Delete },
             ) {
-                Icon(Icons.Filled.Delete, stringResource(R.string.image_delete))
+                Icon(Icons.Filled.Delete, stringResource(if (indexed) R.string.preview_remove else R.string.image_delete))
             }
         }
 
@@ -132,11 +148,30 @@ internal fun ResultImageActions(
                 Icon(painterResource(R.drawable.ic_download), contentDescription = null)
             }
         }
+        if (mesh) FilledTonalIconButton(onClick = { next?.invoke() }, enabled = next != null) {
+            Icon(Icons.Default.KeyboardArrowRight, stringResource(R.string.preview_next))
+        }
     }
 
     if (showInfo) {
         ModalBottomSheet(onDismissRequest = { onShowInfo(false) }) {
-            MetadataPanel(entry, image, note) { action = EditAction.Edit }
+            var tags by remember(image) { mutableStateOf<Preview?>(null) }
+            LaunchedEffect(image) {
+                if (image.kind == AssetKind.Audio) {
+                    try {
+                        tags = AssetPreview.load(image, imageUrl(viewModel.server, image), entry.createdAt, true)
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { /* File details remain available. */ }
+                }
+            }
+            val context = LocalContext.current
+            MetadataPanel(entry, image, note, tags, onExternal = {
+                try {
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW)
+                        .setDataAndType(imageUrl(viewModel.server, image).toUri(), image.downloadMimeType()))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    Toast.makeText(context, R.string.asset_no_app, Toast.LENGTH_SHORT).show()
+                }
+            }) { action = EditAction.Edit }
         }
     }
     action?.let { edit ->
@@ -149,7 +184,7 @@ internal fun ResultImageActions(
                 val synced = viewModel.editImage(entry, image, name, newNote)
                 note = newNote
                 if (name == null) {
-                    val message = if (synced) R.string.image_deleted else R.string.image_history_failed
+                    val message = if (indexed) R.string.preview_removed else if (synced) R.string.image_deleted else R.string.image_history_failed
                     Toast.makeText(app, message, Toast.LENGTH_LONG).show()
                 }
                 action = null
@@ -169,6 +204,7 @@ private fun EditImageDialog(
 ) {
     val scope = rememberCoroutineScope()
     val deleting = action == EditAction.Delete
+    val indexed = image.assetId != null
     var input by remember { mutableStateOf(image.filename.substringBeforeLast('.')) }
     var note by remember { mutableStateOf(initialNote) }
     val suffix = "." + image.filename.substringAfterLast('.')
@@ -179,11 +215,15 @@ private fun EditImageDialog(
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(stringResource(if (deleting) R.string.image_delete else R.string.image_edit)) },
+        title = { Text(stringResource(if (indexed) R.string.preview_remove else if (deleting) R.string.image_delete else R.string.image_edit)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (deleting) {
-                    Text(stringResource(R.string.image_delete_message, image.filename))
+                    Text(stringResource(when {
+                        indexed -> R.string.preview_remove_message
+                        image.type == "input" -> R.string.preview_input_message
+                        else -> R.string.image_delete_message
+                    }, image.filename))
                 } else {
                     OutlinedTextField(
                         value = input,
@@ -226,7 +266,7 @@ private fun EditImageDialog(
                         } catch (_: FileAlreadyExistsException) {
                             error = R.string.image_name_conflict
                         } catch (_: UnsupportedOperationException) {
-                            error = R.string.image_edit_unsupported
+                            error = if (image.type == "input") R.string.preview_input_unsupported else R.string.image_edit_unsupported
                         } catch (_: Exception) {
                             error = R.string.image_edit_failed
                         } finally {
@@ -237,7 +277,7 @@ private fun EditImageDialog(
             ) {
                 when {
                     busy -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    deleting -> Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                    deleting -> Text(stringResource(if (indexed) R.string.preview_remove else R.string.delete), color = MaterialTheme.colorScheme.error)
                     else -> Text(stringResource(R.string.save))
                 }
             }
@@ -249,7 +289,7 @@ private fun EditImageDialog(
 }
 
 @Composable
-private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, note: String, onEdit: () -> Unit) {
+private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, note: String, tags: Preview?, onExternal: () -> Unit, onEdit: () -> Unit) {
     LazyColumn(
         contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -267,7 +307,10 @@ private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, note: String, 
                         )
                     }
                 }
-                if (!entry.standalone && image.type == "output") {
+                IconButton(onClick = onExternal) {
+                    Icon(painterResource(R.drawable.ic_asset_open), stringResource(R.string.asset_external))
+                }
+                if (!entry.standalone && image.type == "output" && image.isImageFile()) {
                     IconButton(onClick = onEdit) {
                         Icon(Icons.Filled.Edit, stringResource(R.string.image_edit))
                     }
@@ -278,6 +321,10 @@ private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, note: String, 
             }
             HorizontalDivider(Modifier.padding(top = 12.dp))
         }
+        item { MetadataRow(stringResource(R.string.group_type), stringResource(image.kind.title())) }
+        tags?.title?.let { item { MetadataRow(stringResource(R.string.preview_title_tag), it) } }
+        tags?.artist?.let { item { MetadataRow(stringResource(R.string.preview_artist), it) } }
+        tags?.album?.let { item { MetadataRow(stringResource(R.string.preview_album), it) } }
         if (note.isNotBlank()) {
             item { MetadataRow(stringResource(R.string.image_note), note) }
         }

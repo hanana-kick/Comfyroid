@@ -77,6 +77,7 @@ data class GenerationProgress(
 data class ServerUiState(
     val isLoading: Boolean = true,
     val loadingResults: Boolean = false,
+    val assetRevision: Long = 0,
     val error: String? = null,
     val queue: QueueSnapshot? = null,
     val history: List<HistoryEntry> = emptyList(),
@@ -87,7 +88,7 @@ data class ServerUiState(
 
 class ServerViewModel(
     private val api: ComfyApi,
-    private val server: Server,
+    internal val server: Server,
     private val imageEdits: ImageEdits,
     private val library: AppWorkflowStore,
 ) : ViewModel() {
@@ -218,12 +219,18 @@ class ServerViewModel(
     suspend fun editImage(entry: HistoryEntry, image: ComfyImage, newName: String?, note: String): Boolean =
         viewModelScope.async {
             loadMutex.withLock {
+                if (entry.standalone) {
+                    require(newName == null && image in entry.images)
+                    imageEdits.removeStandalone(image)
+                    _uiState.update { it.copy(assetRevision = it.assetRevision + 1) }
+                    return@withLock true
+                }
                 val current = _uiState.value.history.firstOrNull { it.promptId == entry.promptId }
                 if (current == null || image !in current.images) throw IOException("Image no longer in history")
                 val synced = newName == image.filename || imageEdits.edit(current, image, newName)
                 imageEdits.updateNote(entry.promptId, image, newName, note)
                 _uiState.update { state ->
-                    state.copy(history = state.history.mapNotNull {
+                    state.copy(assetRevision = state.assetRevision + 1, history = state.history.mapNotNull {
                         if (it.promptId == current.promptId) it.withImageEdit(image, newName) else it
                     })
                 }

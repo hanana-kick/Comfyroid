@@ -38,7 +38,7 @@ fun ComfyImage.downloadName(): String = filename
 
 fun ComfyImage.downloadMimeType(): String = MimeTypeMap.getSingleton()
     .getMimeTypeFromExtension(downloadName().substringAfterLast('.', "").lowercase())
-    ?.takeIf { it.startsWith("image/") } ?: "image/*"
+    ?: if (isImageFile()) "image/*" else "application/octet-stream"
 
 @RequiresApi(Build.VERSION_CODES.Q)
 suspend fun downloadImage(context: Context, server: Server, image: ComfyImage): String =
@@ -91,6 +91,10 @@ private suspend fun <T> withOriginalImage(
     val request = Request.Builder().url(imageUrl(server, image)).build()
     downloadClient.newCall(request).execute().use { response ->
         if (response.code != 200) throw IOException("HTTP " + response.code)
+        if (!image.isImageFile()) {
+            currentCoroutineContext().ensureActive()
+            return save(response.body, image.downloadMimeType())
+        }
         // Inspect only the header. This also recognizes images served as application/octet-stream.
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         response.body.source().peek().inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }

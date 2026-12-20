@@ -96,10 +96,30 @@ class ImageEdits(context: Context, private val server: Server) {
         }
     }
 
+    suspend fun removeStandalone(image: ComfyImage) = withContext(Dispatchers.IO) {
+        val id = image.assetId
+        if (id != null) {
+            require(id.matches(Regex("[A-Za-z0-9_-]+")))
+            val request = Request.Builder().url(server.baseUrl + "/api/assets/" + id).delete().build()
+            editClient.newCall(request).execute().use {
+                if (!it.isSuccessful) throw IOException("HTTP " + it.code)
+            }
+        } else {
+            if (image.type != "input" || !supportsImageManagement("input_delete")) throw UnsupportedOperationException()
+            val body = buildJsonObject {
+                put("type", "input")
+                put("filename", image.filename)
+                put("subfolder", image.subfolder)
+                put("delete", true)
+            }
+            if (!flag(post("/comfyroid/input/delete", body), "success")) throw IOException("Delete failed")
+        }
+    }
+
     suspend fun edit(entry: HistoryEntry, image: ComfyImage, newName: String?): Boolean =
         withContext(Dispatchers.IO) {
             if (entry.promptId.isBlank() || image !in entry.images || image.type != "output" ||
-                !image.isImageFile() || !isValidImageName(image.filename) ||
+                (!image.isImageFile() && newName != null) || !isValidImageName(image.filename) ||
                 (image.subfolder.isNotEmpty() && !image.subfolder.split('/').all(::validPart))
             ) throw IOException("Invalid output image")
             if (newName != null) {
@@ -109,7 +129,7 @@ class ImageEdits(context: Context, private val server: Server) {
                 if (newName == image.filename) return@withContext true
             }
 
-            if (supportsImageManagement()) {
+            if (supportsImageManagement(if (image.isImageFile()) "image_management" else "asset_management")) {
                 val body = buildJsonObject {
                     put("prompt_id", entry.promptId)
                     put("image", buildJsonObject {
@@ -123,6 +143,7 @@ class ImageEdits(context: Context, private val server: Server) {
                 return@withContext true
             }
 
+            if (!image.isImageFile()) throw UnsupportedOperationException()
             val key = key(entry.promptId, image.subfolder)
             val aliases = changes(key)
             val original = aliases.entries.firstOrNull { it.value == image.filename }?.key ?: image.filename
@@ -145,11 +166,11 @@ class ImageEdits(context: Context, private val server: Server) {
             }
         }
 
-    private fun supportsImageManagement(): Boolean {
+    private fun supportsImageManagement(capability: String): Boolean {
         val request = Request.Builder().url(server.baseUrl + "/comfyroid/capabilities").build()
         return editClient.newCall(request).execute().use {
             when (it.code) {
-                200 -> flag(it.body.string(), "image_management")
+                200 -> flag(it.body.string(), capability)
                 404, 405 -> false
                 else -> throw IOException("HTTP " + it.code)
             }

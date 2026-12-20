@@ -13,7 +13,6 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +36,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.text.style.TextOverflow
+import com.comfyroid.data.comfy.AssetKind
+import com.comfyroid.data.comfy.ComfyImage
+import com.comfyroid.data.comfy.kind
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,7 +86,12 @@ internal class ResultThumbnail {
     var painter: Painter? = null
 }
 
-internal class ViewerSelection(val entry: HistoryEntry, val thumbnail: ResultThumbnail)
+// Freeze the filtered grid order while live history continues updating behind the viewer.
+internal fun previewPages(entries: List<HistoryEntry>) = entries.flatMap { entry ->
+    entry.images.map { entry.copy(images = listOf(it)) }
+}
+
+internal class ViewerSelection(val pages: List<HistoryEntry>, val initial: ComfyImage, val thumbnail: ResultThumbnail)
 
 @Composable
 internal fun ResultViewer(
@@ -88,15 +100,20 @@ internal fun ResultViewer(
     viewModel: ServerViewModel,
     onDismiss: () -> Unit,
 ) {
-    var entry by remember(selection) { mutableStateOf(selection.entry) }
-    val pager = rememberPagerState { entry.images.size }
-    val image = entry.images[pager.currentPage.coerceAtMost(entry.images.lastIndex)]
+    var pages by remember(selection) { mutableStateOf(selection.pages) }
+    val pager = rememberPagerState(initialPage = pages.indexOfFirst { it.images.single() == selection.initial }.coerceAtLeast(0)) { pages.size }
+    val scope = rememberCoroutineScope()
+    val index = pager.currentPage.coerceAtMost(pages.lastIndex)
+    val entry = pages[index]
+    val image = entry.images.single()
     var showInfo by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
-    val zoom = remember(image) { ImageZoom() }
+    val transforms = remember(selection) { mutableMapOf<ComfyImage, ImageZoom>() }
+    val zoom = transforms.getOrPut(image) { ImageZoom() }
+    val fixed = pages.getOrNull(pager.settledPage)?.images?.single()?.kind == AssetKind.Mesh
     val source = selection.thumbnail
-    val hero = pager.currentPage == 0 && zoom.scale == 1f &&
+    val hero = image == selection.initial && zoom.scale == 1f &&
         source.painter != null && source.coordinates?.isAttached == true
 
     DisposableEffect(source, hero) {
@@ -125,12 +142,22 @@ internal fun ResultViewer(
     ) {
         HorizontalPager(
             state = pager,
-            userScrollEnabled = zoom.scale == 1f && !closing,
+            userScrollEnabled = !fixed && !closing,
+            key = { pages[it].promptId + ":" + pages[it].images.single() },
             modifier = Modifier.fillMaxSize().graphicsLayer {
                 alpha = if (hero && progress.value < 1f) 0f else progress.value
             },
         ) { page ->
-            val item = entry.images[page]
+            val job = pages[page]
+            val item = job.images.single()
+            val pageZoom = transforms.getOrPut(item) { ImageZoom() }
+            if (item.kind != AssetKind.Image) {
+                CompositionLocalProvider(LocalContentColor provides Color.White) {
+                    AssetContent(item, imageUrl(server, item), job.createdAt,
+                        active = page == pager.settledPage && !closing, zoom = pageZoom)
+                }
+                return@HorizontalPager
+            }
             var failed by remember(item) { mutableStateOf(false) }
             if (failed) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -139,17 +166,17 @@ internal fun ResultViewer(
             } else {
                 AsyncImage(
                     model = imageUrl(server, item),
-                    placeholder = if (page == 0) source.painter else null,
+                    placeholder = if (item == selection.initial) source.painter else null,
                     contentDescription = item.filename,
                     onError = { failed = true },
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
-                        .imageGestures(zoom) { showInfo = true }
+                        .imageGestures(pageZoom) { showInfo = true }
                         .graphicsLayer {
-                            scaleX = zoom.scale
-                            scaleY = zoom.scale
-                            translationX = zoom.offset.x
-                            translationY = zoom.offset.y
+                            scaleX = pageZoom.scale
+                            scaleY = pageZoom.scale
+                            translationX = pageZoom.offset.x
+                            translationY = pageZoom.offset.y
                             transformOrigin = TransformOrigin(0f, 0f)
                         },
                 )
@@ -170,11 +197,18 @@ internal fun ResultViewer(
                     Icon(Icons.Filled.Close, stringResource(R.string.close), tint = Color.White)
                 }
             }
-            Spacer(Modifier.weight(1f))
-            if (entry.images.size > 1) {
+            androidx.compose.foundation.layout.Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(stringResource(R.string.preview_title), style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
+                Text(
+                image.filename,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            }
+            if (pages.size > 1) {
                 Surface(color = Color.Black.copy(alpha = 0.56f), shape = CircleShape) {
                     Text(
-                        text = "${pager.currentPage + 1} / ${entry.images.size}",
+                        text = "${index + 1} / ${pages.size}",
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.White,
@@ -182,7 +216,9 @@ internal fun ResultViewer(
                 }
             }
         }
-        ResultImageActions(
+        PreviewActions(
+            previous = if (index == 0) null else ({ scope.launch { pager.animateScrollToPage(index - 1) }; Unit }),
+            next = if (index == pages.lastIndex) null else ({ scope.launch { pager.animateScrollToPage(index + 1) }; Unit }),
             viewModel = viewModel,
             entry = entry,
             image = image,
@@ -190,11 +226,14 @@ internal fun ResultViewer(
             onShowInfo = { showInfo = it },
             onEdited = { newName ->
                 val updated = entry.withImageEdit(image, newName)
-                if (updated == null) {
+                showInfo = false
+                if (updated == null && pages.size == 1) {
                     onDismiss()
                 } else {
-                    entry = updated
-                    pager.requestScrollToPage(pager.currentPage.coerceAtMost(updated.images.lastIndex))
+                    pages = pages.toMutableList().apply {
+                        if (updated == null) removeAt(index) else set(index, updated)
+                    }
+                    pager.requestScrollToPage(index.coerceAtMost(pages.lastIndex))
                 }
             },
             modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer {
@@ -233,7 +272,7 @@ private fun ThumbnailTransition(source: ResultThumbnail, progress: () -> Float) 
     }
 }
 
-private class ImageZoom {
+internal class ImageZoom {
     var scale by mutableFloatStateOf(1f)
     var offset by mutableStateOf(Offset.Zero)
 
@@ -248,9 +287,9 @@ private class ImageZoom {
     }
 }
 
-private fun Modifier.imageGestures(zoom: ImageZoom, onInfo: () -> Unit): Modifier =
+internal fun Modifier.imageGestures(zoom: ImageZoom, onTap: (() -> Unit)? = null, onInfo: () -> Unit): Modifier =
     pointerInput(zoom) {
-        detectTapGestures(onDoubleTap = { point ->
+        detectTapGestures(onTap = { onTap?.invoke() }, onDoubleTap = { point ->
             zoom.transform(point, if (zoom.scale > 1f) 0f else 3f, Offset.Zero, size)
         })
     }.pointerInput(zoom) {

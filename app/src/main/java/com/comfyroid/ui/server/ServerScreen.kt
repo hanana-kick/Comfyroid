@@ -944,7 +944,7 @@ private fun ResultsContent(
     var retry by remember { mutableStateOf(0) }
     var files by remember(imported) { mutableStateOf<List<HistoryEntry>?>(null) }
     var failed by remember(imported) { mutableStateOf(false) }
-    LaunchedEffect(imported, retry) {
+    LaunchedEffect(imported, retry, state.assetRevision) {
         failed = false
         try {
             files = viewModel.assets(imported)
@@ -956,14 +956,13 @@ private fun ResultsContent(
     }
     var query by rememberSaveable(imported) { mutableStateOf("") }
     var kind by rememberSaveable(imported) { mutableStateOf<AssetKind?>(null) }
-    var active by remember { mutableStateOf<HistoryEntry?>(null) }
-    active?.let { AssetViewer(it.images.first(), imageUrl(server, it.images.first()), it.createdAt) { active = null } }
     val results = remember(state.history, files, imported, grouping, query, kind, types) {
         assetEntries(if (imported) emptyList() else state.history, files.orEmpty(), grouping, query, kind, types)
     }
     val groups = remember(results, grouping, unknown, types) {
         buildResultGroups(results, grouping, unknown, types)
     }
+    val pages = remember(groups) { previewPages(groups.flatMap { it.entries }) }
     PrimaryTabRow(selectedTabIndex = if (imported) 1 else 0) {
         Tab(!imported, { imported = false }, text = { Text(stringResource(R.string.assets_generated)) })
         Tab(imported, { imported = true }, text = { Text(stringResource(R.string.assets_imported)) })
@@ -1007,8 +1006,7 @@ private fun ResultsContent(
                         ResultTile(
                             entry = entry,
                             server = server,
-                            onOpen = onOpen,
-                            onFile = { active = entry },
+                            onOpen = { source -> onOpen(ViewerSelection(pages, entry.images.first(), source)) },
                             modifier = Modifier.animateItem(),
                         )
                     }
@@ -1022,18 +1020,17 @@ private fun ResultsContent(
 private fun ResultTile(
     entry: HistoryEntry,
     server: Server,
-    onOpen: (ViewerSelection) -> Unit,
-    onFile: () -> Unit,
+    onOpen: (ResultThumbnail) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val image = entry.images.first()
+    val thumbnail = remember(entry.promptId) { ResultThumbnail() }
     if (!image.isImageFile()) {
-        AssetTile(image, imageUrl(server, image), entry.createdAt, modifier, onFile)
+        AssetTile(image, imageUrl(server, image), entry.createdAt, modifier) { onOpen(thumbnail) }
         return
     }
-    val thumbnail = remember(entry.promptId) { ResultThumbnail() }
     Card(
-        onClick = { onOpen(ViewerSelection(entry, thumbnail)) },
+        onClick = { onOpen(thumbnail) },
         modifier = modifier.graphicsLayer { alpha = if (thumbnail.hidden) 0f else 1f },
         shape = MaterialTheme.shapes.medium,
     ) {
