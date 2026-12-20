@@ -9,7 +9,7 @@ import kotlinx.serialization.json.contentOrNull
 
 data class WorkflowDocument(val graph: WorkflowGraph, val json: JsonObject) {
     // Edits are addressed by graph input. Socket positions and saved widget positions differ.
-    internal fun edited(edits: Map<Pair<String, Int>, String>): WorkflowDocument {
+    fun edited(edits: Map<Pair<String, Int>, String>): WorkflowDocument {
         val nodesById = graph.nodes.groupBy { it.id }
         val pending = edits.entries.groupBy { it.key.first }.toMutableMap()
         val updatedNodes = mutableMapOf<String, GraphNode>()
@@ -23,16 +23,17 @@ data class WorkflowDocument(val graph: WorkflowGraph, val json: JsonObject) {
             val widgets = requireNotNull(node["widgets_values"] as? JsonArray).toMutableList()
             for ((key, text) in changes) {
                 val input = inputs.getOrNull(key.second)
-                require(input != null && input.isEditable && input.widgetIndex != null) {
+                val widgetIndex = input?.widgetIndex
+                require(input != null && input.isEditable && widgetIndex != null) {
                     "Input cannot be edited"
                 }
-                val old = widgets.getOrNull(input.widgetIndex)
+                val old = widgets.getOrNull(widgetIndex)
                 require(old is JsonPrimitive && old.scalarKind(input.kind) == input.kind &&
                     old.content == input.value && inputs.count { it.widgetIndex == input.widgetIndex } == 1
                 ) { "Ambiguous widget mapping" }
                 if (text != input.value) {
                     val value = input.encodeValue(text)
-                    widgets[input.widgetIndex] = value
+                    widgets[widgetIndex] = value
                     inputs[key.second] = input.copy(value = value.content)
                 }
             }
@@ -47,7 +48,7 @@ data class WorkflowDocument(val graph: WorkflowGraph, val json: JsonObject) {
     }
 }
 
-internal fun JsonElement?.scalarKind(type: String? = null): String? {
+fun JsonElement?.scalarKind(type: String? = null): String? {
     if (this !is JsonPrimitive || this is JsonNull) return null
     val actual = when {
         isString -> "STRING"
@@ -124,7 +125,7 @@ private fun valueSlots(classType: String, names: List<String?>, values: List<Jso
 
 // Older ComfyUI files can store only the ordered values without named widget sockets.
 // Bind them only when the full sequence and all scalar types match the server definition.
-internal fun WorkflowDocument.resolveLegacyWidgets(
+fun WorkflowDocument.resolveLegacyWidgets(
     type: String,
     specs: Map<String, NodeInputSpec>,
 ): WorkflowDocument {
@@ -138,7 +139,7 @@ internal fun WorkflowDocument.resolveLegacyWidgets(
     return copy(graph = graph.copy(nodes = nodes))
 }
 
-internal fun GraphNode.resolveLegacyWidgets(
+fun GraphNode.resolveLegacyWidgets(
     record: JsonObject,
     specs: Map<String, NodeInputSpec>,
 ): GraphNode {

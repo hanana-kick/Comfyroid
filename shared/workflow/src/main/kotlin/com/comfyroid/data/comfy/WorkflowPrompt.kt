@@ -16,18 +16,18 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-internal class NoWorkflowOutput : IllegalArgumentException("No enabled output nodes")
+class NoWorkflowOutput : IllegalArgumentException("No enabled output nodes")
 
-internal class WorkflowPromptException(val nodeId: String, val reason: String) :
+class WorkflowPromptException(val nodeId: String, val reason: String) :
     IllegalArgumentException(if (nodeId.isBlank()) reason else "#$nodeId $reason")
 
 private const val MUTED = 2
 private const val BYPASSED = 4
-internal val virtualNodes = setOf("Reroute", "PrimitiveNode", "Note", "MarkdownNote")
+val virtualNodes = setOf("Reroute", "PrimitiveNode", "Note", "MarkdownNote")
 
 // A workflow contains editor state as well as executable nodes. Only send dependencies
 // of enabled outputs, using the server's definition of each class to identify inputs.
-internal suspend fun WorkflowDocument.toApiPrompt(
+suspend fun WorkflowDocument.toApiPrompt(
     loadSchema: suspend (String) -> JsonObject,
 ): JsonObject = coroutineScope {
     val nodes = promptNodes()
@@ -112,9 +112,10 @@ internal class PromptNode(
                 if (socket.linkedNodeId != null) fail("Unknown input · $name")
                 continue
             }
+            val widgetIndex = socket.widgetIndex
             val value = when {
                 socket.linkedNodeId != null -> source(socket) ?: continue
-                socket.widgetIndex != null -> values.getOrNull(socket.widgetIndex) ?: fail("Missing value · $name")
+                widgetIndex != null -> values.getOrNull(widgetIndex) ?: fail("Missing value · $name")
                 mapped.hasUnmappedWidgets && name in specs -> fail("Ambiguous widget · $name")
                 else -> continue
             }

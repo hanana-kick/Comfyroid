@@ -17,11 +17,11 @@ data class AppWorkflow(val sourcePath: String, val name: String) {
     val id get() = sourcePath
 }
 
-internal class WorkflowChanged : IOException()
+class WorkflowChanged : IOException()
 
 class AppWorkflowStore(private val api: ComfyApi) {
     // The server directory only provides filenames. Inspect files in bounded batches.
-    internal suspend fun list(server: Server, paths: List<String>): List<AppWorkflow> = coroutineScope {
+    suspend fun list(server: Server, paths: List<String>): List<AppWorkflow> = coroutineScope {
         paths.filterNot { it.endsWith('/') }.chunked(4).flatMap { batch ->
             batch.map { path ->
                 async {
@@ -41,7 +41,7 @@ class AppWorkflowStore(private val api: ComfyApi) {
         }
     }
 
-    internal suspend fun add(server: Server, path: String) {
+    suspend fun add(server: Server, path: String) {
         val source = api.workflowDocument(server, path)
         require(source.graph.nodes.isNotEmpty())
         if (source.appFlowLayout() != null) return
@@ -50,19 +50,19 @@ class AppWorkflowStore(private val api: ComfyApi) {
         replace(server, path, source, updated)
     }
 
-    internal suspend fun importFile(server: Server, path: String, source: WorkflowDocument) {
+    suspend fun importFile(server: Server, path: String, source: WorkflowDocument) {
         api.storeWorkflow(server, path, source.withAppFlow(AppFlowLayout(1, emptyList())), overwrite = false)
     }
 
-    internal suspend fun read(server: Server, path: String): WorkflowDocument =
+    suspend fun read(server: Server, path: String): WorkflowDocument =
         api.workflowDocument(server, path).also { if (it.appFlowLayout() == null) throw WorkflowChanged() }
 
-    internal suspend fun save(server: Server, path: String, source: WorkflowDocument, layout: AppFlowLayout) {
+    suspend fun save(server: Server, path: String, source: WorkflowDocument, layout: AppFlowLayout) {
         requireNotNull(source.appFlowLayout())
         replace(server, path, source, source.withAppFlow(layout, replace = true))
     }
 
-    internal suspend fun remove(server: Server, path: String) {
+    suspend fun remove(server: Server, path: String) {
         val source = read(server, path)
         replace(server, path, source, source.withoutAppFlow())
     }

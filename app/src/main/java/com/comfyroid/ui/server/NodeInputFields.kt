@@ -92,13 +92,14 @@ internal fun WorkflowInput(
             Switch(checked = value.toBoolean(), onCheckedChange = { change(it.toString()) }, enabled = enabled)
         }
         spec != null && (spec.choices.isNotEmpty() || spec.upload != null) -> {
-            val fileInput = spec.upload != null || (node.classType to input.name) in fileLoaderInputs
+            val upload = spec.upload
+            val fileInput = upload != null || (node.classType to input.name) in fileLoaderInputs
             ChoiceField(label, value, spec.choices, enabled, input.name == "language_override", change,
                 fileSession = session.takeIf { fileInput })
-            if (spec.upload != null && form) {
+            if (upload != null && form) {
                 WorkflowFilePicker(
                     server = session.server,
-                    mediaType = spec.upload,
+                    mediaType = upload,
                     enabled = enabled,
                     onBusy = { session.uploading = it },
                     onUploaded = { session.useUpload(node, index, it) },

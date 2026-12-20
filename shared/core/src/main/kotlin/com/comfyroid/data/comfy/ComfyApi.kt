@@ -1,6 +1,5 @@
 package com.comfyroid.data.comfy
 
-import android.net.Uri
 import com.comfyroid.data.Server
 import java.io.IOException
 import java.net.URLEncoder
@@ -28,7 +27,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
-internal data class QueueReceipt(val promptId: String, val failedNode: String?)
+data class QueueReceipt(val promptId: String, val failedNode: String?)
 
 class ComfyApi(
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -36,7 +35,7 @@ class ComfyApi(
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),
 ) {
-    internal val assets = AssetLibrary(client, ::nodeSchema)
+    val assets = AssetLibrary(client, ::nodeSchema)
     private val json = Json { ignoreUnknownKeys = true }
     private val webSocketClient = client.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -53,7 +52,7 @@ class ComfyApi(
      */
     fun events(server: Server, clientId: String): Flow<ComfyEvent> = callbackFlow {
         val url = server.baseUrl.replaceFirst("http", "ws") +
-            "/ws?clientId=" + Uri.encode(clientId)
+            "/ws?clientId=" + URLEncoder.encode(clientId, "UTF-8").replace("+", "%20")
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 trySend(ComfyEvent(type = "socket_open"))
@@ -99,7 +98,7 @@ class ComfyApi(
         }
 
     // Directory paths end in '/' so even empty folders can be listed.
-    internal suspend fun workflows(server: Server, folder: String): List<String> = withContext(Dispatchers.IO) {
+    suspend fun workflows(server: Server, folder: String): List<String> = withContext(Dispatchers.IO) {
         val prefix = if (folder.isEmpty()) "" else "$folder/"
         val url = "${server.baseUrl}/v2/userdata".toHttpUrl().newBuilder()
             .addQueryParameter("path", "workflows/$folder".trimEnd('/')).build()
@@ -134,20 +133,20 @@ class ComfyApi(
         }
     }
 
-    internal suspend fun createWorkflowFolder(server: Server, path: String) {
+    suspend fun createWorkflowFolder(server: Server, path: String) {
         // ComfyUI creates parent directories on upload. Keep a non-workflow marker for empty folders.
         changeFile(Request.Builder().url(workflowUrl(server, "$path/comfyroid.folder") + "?overwrite=false")
             .post("".toRequestBody()))
     }
 
-    internal suspend fun moveWorkflow(server: Server, path: String, target: String) {
+    suspend fun moveWorkflow(server: Server, path: String, target: String) {
         require(path.endsWith(".json", true) && target.endsWith(".json", true))
         val dest = workflowUrl(server, target).substringAfterLast('/')
         changeFile(Request.Builder().url(workflowUrl(server, path) + "/move/$dest?overwrite=false")
             .post("".toRequestBody()))
     }
 
-    internal suspend fun deleteWorkflow(server: Server, path: String) {
+    suspend fun deleteWorkflow(server: Server, path: String) {
         require(path.endsWith(".json", true))
         changeFile(Request.Builder().url(workflowUrl(server, path)).delete())
     }
@@ -158,7 +157,7 @@ class ComfyApi(
         }
     }
 
-    internal suspend fun nodeSchema(server: Server, classType: String): JsonObject =
+    suspend fun nodeSchema(server: Server, classType: String): JsonObject =
         withContext(Dispatchers.IO) {
             require(classType.isNotBlank() && classType != "." && classType != "..")
             val url = server.baseUrl.toHttpUrl().newBuilder()
@@ -174,7 +173,7 @@ class ComfyApi(
             root[classType] as? JsonObject ?: JsonObject(emptyMap())
         }
 
-    internal suspend fun workflowLayout(server: Server, path: String) = withContext(Dispatchers.IO) {
+    suspend fun workflowLayout(server: Server, path: String) = withContext(Dispatchers.IO) {
         val file = json.parseToJsonElement(get(workflowUrl(server, path))) as? JsonObject
         file?.appFlowLayout()
     }
@@ -186,7 +185,7 @@ class ComfyApi(
             WorkflowDocument(root.toWorkflowGraph(), root)
         }
 
-    internal suspend fun storeWorkflow(server: Server, path: String, json: JsonObject, overwrite: Boolean) {
+    suspend fun storeWorkflow(server: Server, path: String, json: JsonObject, overwrite: Boolean) {
         require(path.endsWith(".json", true))
         withContext(Dispatchers.IO) {
             val request = Request.Builder().url(workflowUrl(server, path) + "?overwrite=$overwrite")
@@ -199,7 +198,7 @@ class ComfyApi(
     }
 
     // Running a workflow only submits a snapshot.
-    internal suspend fun enqueue(
+    suspend fun enqueue(
         server: Server,
         clientId: String,
         prompt: JsonObject,
@@ -403,87 +402,6 @@ private fun JsonObject?.toPromptGraph(): WorkflowGraph {
     )
 }
 
-internal fun JsonObject.toWorkflowGraph(): WorkflowGraph {
-    val subgraphs = ((this["definitions"] as? JsonObject)?.get("subgraphs") as? JsonArray)
-        .orEmpty().filterIsInstance<JsonObject>().associateBy { it["id"].stringOrNull() }
-    val linksById = mutableMapOf<String, GraphLink>()
-    (this["links"] as? JsonArray).orEmpty().forEach { element ->
-        fun field(index: Int, key: String): JsonElement? = when (element) {
-            is JsonArray -> element.getOrNull(index)
-            is JsonObject -> element[key]
-            else -> null
-        }
-        val id = field(0, "id").stringOrNull() ?: return@forEach
-        linksById[id] = GraphLink(
-            fromNodeId = field(1, "origin_id").stringOrNull() ?: return@forEach,
-            fromSlot = field(2, "origin_slot").intOrNull() ?: 0,
-            toNodeId = field(3, "target_id").stringOrNull() ?: return@forEach,
-            toSlot = field(4, "target_slot").intOrNull() ?: 0,
-        )
-    }
-
-    val linksByTarget = linksById.values.associateBy { it.toNodeId to it.toSlot }
-    val nodes = (this["nodes"] as? JsonArray).orEmpty().mapNotNull { element ->
-        val node = element as? JsonObject ?: return@mapNotNull null
-        val id = node["id"].stringOrNull() ?: return@mapNotNull null
-        val classType = node["type"].stringOrNull() ?: "Unknown"
-        val position = node["pos"] as? JsonArray
-        val size = node["size"] as? JsonArray
-        val widgetValues = (node["widgets_values"] as? JsonArray).orEmpty()
-        val sockets = (node["inputs"] as? JsonArray).orEmpty()
-        val indices = widgetIndices(classType, sockets, widgetValues, subgraphs[classType])
-        val inputs = sockets.mapIndexedNotNull { slot, inputElement ->
-            val input = inputElement as? JsonObject ?: return@mapIndexedNotNull null
-            val name = input["name"].stringOrNull() ?: return@mapIndexedNotNull null
-            val type = input["type"].stringOrNull()
-            val link = input["link"].stringOrNull()?.let { linksById[it] } ?: linksByTarget[id to slot]
-            val connected = link != null || (input["link"] ?: JsonNull) !is JsonNull
-            val widgetIndex = indices[slot]
-            val value = widgetIndex?.let { widgetValues[it] }
-            GraphInput(
-                name = name,
-                type = type,
-                value = if (connected) null else value?.let { it.stringOrNull() ?: it.toString() },
-                linkedNodeId = link?.fromNodeId,
-                linkedSlot = link?.fromSlot,
-                widgetIndex = widgetIndex,
-                label = input["label"].stringOrNull()?.takeIf { it.isNotBlank() },
-                kind = if (connected) null else value.scalarKind(type),
-            )
-        }
-
-        GraphNode(
-            id = id,
-            classType = classType,
-            inputs = inputs,
-            x = position?.getOrNull(0).floatOrNull(),
-            y = position?.getOrNull(1).floatOrNull(),
-            width = size?.getOrNull(0).floatOrNull(),
-            height = size?.getOrNull(1).floatOrNull(),
-            title = node["title"].stringOrNull()?.takeIf { it.isNotBlank() },
-            hasUnmappedWidgets = widgetValues.isNotEmpty() && indices.isEmpty(),
-        )
-    }
-
-    return WorkflowGraph(nodes = nodes, links = linksById.values.toList())
-}
-
-internal fun ComfyImage.assetPath(original: Boolean = false): String = when {
-    !original && extension == "song" -> "/comfyroid/song"
-    type == "archive" -> "/comfyroid/archive"
-    else -> "/view"
-}
-
-fun imageUrl(server: Server, image: ComfyImage, original: Boolean = false): String =
-    if (image.assetId != null && (original || image.extension != "song")) "${server.baseUrl}/api/assets/${Uri.encode(image.assetId)}/content"
-    else Uri.parse(server.baseUrl + image.assetPath(original))
-        .buildUpon()
-        .appendQueryParameter("filename", image.filename)
-        .appendQueryParameter("subfolder", image.subfolder)
-        .appendQueryParameter("type", image.type)
-        .build()
-        .toString()
-
 private fun JsonElement.jsonObjectOrNull(): JsonObject? = this as? JsonObject
 
 private fun JsonElement?.stringOrNull(): String? = (this as? JsonPrimitive)?.contentOrNull
@@ -491,9 +409,6 @@ private fun JsonElement?.stringOrNull(): String? = (this as? JsonPrimitive)?.con
 private fun JsonElement?.longOrNull(): Long? = (this as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
 
 private fun JsonElement?.intOrNull(): Int? = (this as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
-
-private fun JsonElement?.floatOrNull(): Float? =
-    (this as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
 
 private fun JsonElement?.booleanOrNull(): Boolean? =
     (this as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()

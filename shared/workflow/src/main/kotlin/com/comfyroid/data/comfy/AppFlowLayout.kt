@@ -10,19 +10,19 @@ import kotlinx.serialization.json.encodeToJsonElement
 
 // This namespace belongs to Comfyroid. Leave ComfyUI's linearData and linearMode alone.
 @Serializable
-internal data class AppFlowLayout(val version: Int, val sections: List<AppFlowSection>, val hidden: List<AppFlowField> = emptyList(), val name: String? = null)
+data class AppFlowLayout(val version: Int, val sections: List<AppFlowSection>, val hidden: List<AppFlowField> = emptyList(), val name: String? = null)
 
 @Serializable
-internal data class AppFlowSection(val title: String, val fields: List<AppFlowField>)
+data class AppFlowSection(val title: String, val fields: List<AppFlowField>)
 
 @Serializable
-internal data class AppFlowField(val nodeId: String, val input: String, val label: String? = null, val defaultValue: String? = null)
+data class AppFlowField(val nodeId: String, val input: String, val label: String? = null, val defaultValue: String? = null)
 
 private val layoutJson = Json { ignoreUnknownKeys = true }
 
-internal fun WorkflowDocument.appFlowLayout(): AppFlowLayout? = json.appFlowLayout()
+fun WorkflowDocument.appFlowLayout(): AppFlowLayout? = json.appFlowLayout()
 
-internal fun JsonObject.appFlowLayout(): AppFlowLayout? {
+fun JsonObject.appFlowLayout(): AppFlowLayout? {
     val extra = this["extra"] as? JsonObject ?: return null
     val layout = (extra["comfyroid"] as? JsonObject)?.get("appFlow") ?: return null
     return try {
@@ -33,7 +33,7 @@ internal fun JsonObject.appFlowLayout(): AppFlowLayout? {
 }
 
 // Return a new workflow file without touching the graph, editor state, or session overrides.
-internal fun WorkflowDocument.withAppFlow(layout: AppFlowLayout, replace: Boolean = false): JsonObject {
+fun WorkflowDocument.withAppFlow(layout: AppFlowLayout, replace: Boolean = false): JsonObject {
     fun JsonObject.optionalObject(key: String): JsonObject {
         val value = this[key]
         if (value == null || value == JsonNull) return JsonObject(emptyMap())
@@ -52,7 +52,7 @@ internal fun WorkflowDocument.withAppFlow(layout: AppFlowLayout, replace: Boolea
     return JsonObject(json + ("extra" to JsonObject(extra + ("comfyroid" to extended))))
 }
 
-internal fun WorkflowDocument.withoutAppFlow(): JsonObject {
+fun WorkflowDocument.withoutAppFlow(): JsonObject {
     requireNotNull(appFlowLayout()) { "Unsupported app flow layout" }
     val extra = json.getValue("extra") as JsonObject
     val namespace = (extra.getValue("comfyroid") as JsonObject) - "appFlow"

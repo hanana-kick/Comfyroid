@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Comfyroid"
 include(":app")
+include(":shared:model", ":shared:workflow", ":shared:assets", ":shared:core", ":shared:ui")

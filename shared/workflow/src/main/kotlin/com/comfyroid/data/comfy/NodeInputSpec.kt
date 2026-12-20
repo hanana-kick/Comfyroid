@@ -9,7 +9,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 
-internal data class NodeInputSpec(
+data class NodeInputSpec(
     val kind: String,
     val required: Boolean,
     val choices: List<String> = emptyList(),
@@ -21,7 +21,7 @@ internal data class NodeInputSpec(
     val typedOptions: List<JsonPrimitive> = emptyList(),
 )
 
-internal fun parseInputSpecs(node: JsonObject): Map<String, NodeInputSpec> {
+fun parseInputSpecs(node: JsonObject): Map<String, NodeInputSpec> {
     val input = node["input"] as? JsonObject ?: throw IOException("Missing node input schema")
     val order = node["input_order"] as? JsonObject
     return buildMap {

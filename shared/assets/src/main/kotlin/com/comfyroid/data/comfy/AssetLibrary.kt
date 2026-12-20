@@ -15,10 +15,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-internal enum class AssetKind { Image, Audio, Video, Mesh, Text, Other }
+private val imageExtensions = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "heif", "heic")
 
-internal val ComfyImage.extension get() = filename.substringAfterLast('.', "").lowercase()
-internal val ComfyImage.kind get() = when {
+// Video nodes can also return an MP4 in the "images" array.
+fun ComfyImage.isImageFile(): Boolean = filename.substringAfterLast('.', "").lowercase() in imageExtensions
+
+enum class AssetKind { Image, Audio, Video, Mesh, Text, Other }
+
+val ComfyImage.extension get() = filename.substringAfterLast('.', "").lowercase()
+val ComfyImage.kind get() = when {
     isImageFile() -> AssetKind.Image
     extension in setOf("song", "flac", "mp3", "wav", "ogg", "opus", "aac", "m4a", "aiff", "wma") -> AssetKind.Audio
     extension in setOf("mp4", "webm", "mkv", "mov", "avi", "m4v", "mpeg", "mpg") -> AssetKind.Video
@@ -27,21 +32,21 @@ internal val ComfyImage.kind get() = when {
     else -> AssetKind.Other
 }
 
-internal val fileLoaderInputs = listOf(
+val fileLoaderInputs = listOf(
     "LoadImage" to "image", "LoadImageMask" to "image", "LoadAudio" to "audio",
     "LoadVideo" to "file", "Load3D" to "model_file", "LoadText" to "file",
 )
 
-internal enum class AssetTab(val type: String) { Generated("output"), Imported("input"), Archive("archive") }
+enum class AssetTab(val type: String) { Generated("output"), Imported("input"), Archive("archive") }
 
-internal data class AssetListing(
+data class AssetListing(
     val tab: AssetTab,
     val files: List<HistoryEntry>,
     val snapshot: String? = null,
     val canRemove: Boolean = true,
 )
 
-internal class AssetLibrary(
+class AssetLibrary(
     private val client: OkHttpClient,
     private val schema: suspend (Server, String) -> JsonObject,
 ) {

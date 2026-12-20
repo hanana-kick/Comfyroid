@@ -36,11 +36,6 @@ private fun validPart(name: String): Boolean =
 fun isValidImageName(name: String): Boolean =
     validPart(name) && !name.startsWith('.') && name.lastIndexOf('.') > 0
 
-private val imageExtensions = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "heif", "heic")
-
-// Video nodes can also return an MP4 in the "images" array.
-fun ComfyImage.isImageFile(): Boolean = filename.substringAfterLast('.', "").lowercase() in imageExtensions
-
 fun HistoryEntry.withImageEdit(image: ComfyImage, newName: String?): HistoryEntry? {
     val remaining = images.mapNotNull { item ->
         if (item != image) item else newName?.let { image.copy(filename = it) }
