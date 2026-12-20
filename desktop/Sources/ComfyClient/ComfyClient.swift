@@ -41,7 +41,9 @@ public enum ClientError: LocalizedError {
 
 public struct ComfyClient: Sendable {
     public let base: URL
-    public init(_ address: String) throws {
+    let clientID: String
+    public init(_ address: String, clientID: String = UUID().uuidString) throws {
+        self.clientID = clientID
         var raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
         if !raw.contains("://") { raw = "http://" + raw }
         guard let url = URL(string: raw), ["https", "http"].contains(url.scheme?.lowercased()),

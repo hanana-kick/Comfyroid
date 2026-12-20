@@ -82,7 +82,7 @@ extension ComfyClient {
     }
 
     public func enqueue(_ workflow: Workflow, values: [String:String], archiveAlbum: Bool = false) async throws -> String {
-        let body = try workflow.request(values, archiveAlbum: archiveAlbum)
+        let body = try workflow.request(values, archiveAlbum: archiveAlbum, clientID: clientID)
         if archiveAlbum {
             let schema = try await fetch(base.appending(path: "object_info/ComfyroidAlbum"))
             guard try object(schema)["ComfyroidAlbum"] != nil else {

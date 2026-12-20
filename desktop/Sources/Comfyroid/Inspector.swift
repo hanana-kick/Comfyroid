@@ -35,6 +35,7 @@ extension Item {
 struct Inspector: View {
     let client: ComfyClient
     let item: Item
+    let progress: JobProgress?
     @State private var info = false
     @State private var saving = false
     @State private var failure: String?
@@ -70,6 +71,10 @@ struct Inspector: View {
             Divider()
             LabeledContent(item.kind == .job ? "작업 ID" : "경로", value: item.path)
             LabeledContent(item.kind == .job ? "상태" : "형식", value: item.subtitle)
+            if item.kind == .job, let progress, progress.id == item.id {
+                ProgressView(value: progress.value, total: progress.max)
+                Text("노드 #\(progress.node) · \(progress.value.formatted()) / \(progress.max.formatted())")
+            }
             if let date = item.modified { LabeledContent("수정일", value: date.formatted()) }
         }.textSelection(.enabled)
     }

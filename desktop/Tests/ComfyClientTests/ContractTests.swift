@@ -61,3 +61,10 @@ func previewDemo() async throws {
     #expect(extra["comfyroid"] as? [String: Int] == ["keep": 1])
     #expect(ComfyClient.parseGraph(updated).nodes.count == 2)
 }
+
+@Test func queueProgress() throws {
+    let event = #"{"type":"progress","data":{"prompt_id":"p","node":42,"value":2,"max":5}}"#
+    let state = try #require(JobProgress(event))
+    #expect(state.id == "p" && state.node == "42" && state.value == 2 && state.max == 5)
+    #expect(JobProgress(event.replacingOccurrences(of: "progress", with: "status")) == nil)
+}

@@ -49,6 +49,11 @@ extension Library {
 }
 
 struct Workspace: View {
+    @State private var clientID = UUID().uuidString
+    @State private var live = false
+    @State private var progress: JobProgress?
+    @State private var queueCount = 0
+    @State private var queueRevision = 0
     @State private var servers = UserDefaults.standard.stringArray(forKey: "servers") ?? []
     @State private var server: String?
     @State private var connecting = false
@@ -72,7 +77,7 @@ struct Workspace: View {
     @State private var loading = false
     @State private var failure: String?
 
-    private var client: ComfyClient? { server.flatMap { try? ComfyClient($0) } }
+    private var client: ComfyClient? { server.flatMap { try? ComfyClient($0, clientID: clientID) } }
     private var current: Library { page ?? .app }
     private var results: [Item] {
         let visible = current == .archive ? Item.archiveContents(rows, folder: folder, searching: !search.isEmpty) : rows
@@ -95,20 +100,26 @@ struct Workspace: View {
             .environment(\.defaultMinListRowHeight, 34)
             .navigationSplitViewColumnWidth(min: 168, ideal: 188, max: 236)
             .safeAreaInset(edge: .bottom) {
-                Menu {
-                    ForEach(servers, id: \.self) { url in
-                        Button(url) { changeServer(url) }
-                        .contextMenu { Button("목록에서 제거") { forget(url) } }
+                HStack(spacing: 0) {
+                    Menu {
+                        ForEach(servers, id: \.self) { url in
+                            Button(url) { changeServer(url) }
+                            .contextMenu { Button("목록에서 제거") { forget(url) } }
+                        }
+                        Divider()
+                        Button("서버 추가…", systemImage: "plus") { connecting = true }
+                        if let server {
+                            Button("현재 서버 제거", systemImage: "minus.circle") { forget(server) }
+                        }
+                    } label: {
+                        Label(client?.base.host ?? "서버 연결", systemImage: "server.rack").lineLimit(1)
                     }
-                    Divider()
-                    Button("서버 추가…", systemImage: "plus") { connecting = true }
-                    if let server {
-                        Button("현재 서버 제거", systemImage: "minus.circle") { forget(server) }
+                    .help(server ?? "서버 연결").padding(10)
+                    if server != nil {
+                        Circle().fill(live ? Color.green : Color.orange).frame(width: 7, height: 7)
+                            .help(live ? "실시간 연결됨" : "실시간 연결 대기 중").padding(.trailing, 8)
                     }
-                } label: {
-                    Label(client?.base.host ?? "서버 연결", systemImage: "server.rack").lineLimit(1)
                 }
-                .help(server ?? "서버 연결").padding(10)
             }
         } content: {
             listing
@@ -143,7 +154,7 @@ struct Workspace: View {
                             }
                         }, queue: { page = .queue })
                     } else {
-                        Inspector(client: client, item: row)
+                        Inspector(client: client, item: row, progress: progress)
                     }
                 }
                 .id([client.base.absoluteString, current.rawValue, row.id, String(revision)])
@@ -186,12 +197,14 @@ struct Workspace: View {
                 search = ""
             }
         }
+        .task(id: server) { await listen() }
+        .task(id: [server ?? "", current.rawValue, String(queueRevision)]) { await poll() }
         .task(id: [server ?? "", current.rawValue, folder, String(revision)]) { await reload() }
     }
 
     @ViewBuilder private func shortcuts(_ items: [Library]) -> some View {
         ForEach(items) { item in
-            Label { Text(item.title) } icon: { Image(systemName: item.symbol).foregroundStyle(item.accent) }.tag(item)
+            Label { Text(item.title) } icon: { Image(systemName: item.symbol).foregroundStyle(item.accent) }.tag(item).badge(item == .queue ? queueCount : 0)
         }
     }
 
@@ -230,6 +243,9 @@ struct Workspace: View {
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.name).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
+                        if row.kind == .job, let progress, progress.id == row.id {
+                            ProgressView(value: progress.value, total: progress.max)
+                        }
                         if !row.subtitle.isEmpty && row.name != row.subtitle {
                             Text(row.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -257,6 +273,55 @@ struct Workspace: View {
     private func forget(_ url: String) {
         servers.removeAll { $0 == url }
         changeServer(servers.first)
+    }
+
+    private func listen() async {
+        live = false
+        queueCount = 0
+        progress = nil
+        guard let client else { return }
+        while !Task.isCancelled {
+            do {
+                try await client.observe { type, update in
+                    guard !Task.isCancelled else { return }
+                    live = true
+                    switch type {
+                    case "progress": progress = update
+                    case "status": queueRevision += 1
+                    case "execution_success", "execution_error", "execution_interrupted":
+                        progress = nil
+                        queueRevision += 1
+                        if current == .output && operation == nil && selection.isEmpty { revision += 1 }
+                    default: break
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                live = false
+                progress = nil
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    private func poll() async {
+        guard let client else { return }
+        while !Task.isCancelled {
+            do {
+                let jobs = try await client.list(.queue)
+                try Task.checkCancellation()
+                queueCount = jobs.count
+                if current == .queue && !loading {
+                    rows = jobs
+                    failure = nil
+                    selection.formIntersection(Set(jobs.map(\.id)))
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if current == .queue && !loading { failure = error.localizedDescription }
+            }
+            try? await Task.sleep(for: .seconds(current == .queue ? 3 : 15))
+        }
     }
 
     private func reload() async {
