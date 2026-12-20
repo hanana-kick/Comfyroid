@@ -24,12 +24,7 @@ import com.comfyroid.ui.navigationBarsContentPadding
 
 @Composable
 internal fun WorkflowForm(session: WorkflowRun) {
-    val groups = session.formNodes.mapNotNull { node ->
-        val indices = node.inputs.indices.filter { session.canEdit(node, node.inputs[it]) }
-        if (indices.isEmpty()) null else node to indices
-    }.sortedByDescending { (node, indices) ->
-        indices.any { session.spec(node, node.inputs[it])?.upload != null }
-    }
+    val groups = session.formSections()
     if (session.incompleteForm) {
         ErrorCard(stringResource(R.string.form_unavailable), session::retryForm)
     }
@@ -52,7 +47,7 @@ internal fun WorkflowForm(session: WorkflowRun) {
             .padding(navigationBarsContentPadding(top = 8.dp, bottom = 112.dp)),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        for ((node, indices) in groups) key(node.id) {
+        for (section in groups) key(section.fields.first().address) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -63,13 +58,13 @@ internal fun WorkflowForm(session: WorkflowRun) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = session.groupName(node),
+                        text = section.title,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    for (index in indices) key(index) {
-                        val input = node.inputs[index]
-                        WorkflowInput(node, index, session, fieldLabel(input.name), form = true)
+                    for (field in section.fields) key(field.node.id, field.index) {
+                        val label = field.label ?: fieldLabel(field.input.name)
+                        WorkflowInput(field.node, field.index, session, label, form = true)
                     }
                 }
             }

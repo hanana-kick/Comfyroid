@@ -13,6 +13,7 @@ import com.comfyroid.data.comfy.NoWorkflowOutput
 import com.comfyroid.data.comfy.NodeInputSpec
 import com.comfyroid.data.comfy.WorkflowDocument
 import com.comfyroid.data.comfy.WorkflowPromptException
+import com.comfyroid.data.comfy.appFlowLayout
 import com.comfyroid.data.comfy.parseInputSpecs
 import com.comfyroid.data.comfy.resolveLegacyWidgets
 import com.comfyroid.data.comfy.toApiPrompt
@@ -45,6 +46,7 @@ class WorkflowRun internal constructor(
 ) {
     private var document by mutableStateOf(initial)
     val graph get() = document.graph
+    internal val embeddedLayout by lazy { initial.appFlowLayout() }
     private val changes = mutableStateMapOf<Pair<String, Int>, String>()
     private val specs = mutableStateMapOf<String, Map<String, NodeInputSpec>>()
     private val loading = mutableSetOf<String>()
