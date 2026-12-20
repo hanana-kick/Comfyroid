@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit, unquote
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "comfyroid_images"))
-from management import ImageError, asset_listing, delete_all, manage_asset, open_song, transfer_asset
+from management import ImageError, album_asset, asset_listing, delete_all, manage_asset, open_song, transfer_asset
 
 ROOT = HERE / "output"
 ROOTS = {"output": ROOT, "input": HERE / "input", "archive": HERE / "comfyroid_archive"}
@@ -185,7 +185,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply("workflows/Orbit.json")
             except (KeyError, TypeError, ValueError):
                 return self.send_error(400)
-        if self.path not in ("/comfyroid/asset", "/comfyroid/transfer", "/comfyroid/delete-all") or self.headers.get_content_type() != "application/json":
+        if self.path not in ("/comfyroid/album-asset", "/comfyroid/asset", "/comfyroid/transfer", "/comfyroid/delete-all") or self.headers.get_content_type() != "application/json":
             return self.send_error(400)
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -195,6 +195,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict) or body.get("type") not in ("input", "output", "archive"):
                 return self.send_error(400)
             with LOCK:
+                if self.path == "/comfyroid/album-asset":
+                    return self.reply(album_asset(ROOTS, body))
                 if self.path == "/comfyroid/transfer":
                     return self.reply({"success": True, "file": transfer_asset(ROOTS, body)})
                 if self.path == "/comfyroid/delete-all":

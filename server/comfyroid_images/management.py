@@ -295,3 +295,63 @@ def open_song(root, query):
     except Exception:
         raw.close()
         raise
+
+
+def album_asset(roots, body):
+    """Copy only between the roots required by HanaMusicAlbum, never move an original."""
+    import shutil
+
+    check_roots(roots)
+    parts, name = _asset_parts(body)
+    kind = body["type"]
+    ext = os.path.splitext(name)[1].lower()
+    if ext == ".song":
+        target = "output"
+        name_out = name[:-5] + ".song"
+    elif ext in (".png", ".jpg", ".jpeg", ".webp"):
+        target = "input"
+        name_out = name
+    else:
+        raise ImageError(400, "Unsupported album asset")
+    if kind == target and name == name_out:
+        raise ImageError(400, "File already in destination storage")
+
+    with _output_folder(roots[kind], parts) as (src, fd):
+        source = os.path.join(src, name)
+        info = os.stat(source, dir_fd=fd, follow_symlinks=False)
+        if _is_link(info) or not stat.S_ISREG(info.st_mode) or _version(info) != body.get("version"):
+            raise ImageError(409, "File changed since listing")
+        key = hashlib.sha256(json.dumps([kind, parts, name, _version(info)]).encode()).hexdigest()[:24]
+        folders = ["ComfyroidAlbums", key]
+        with _output_folder(roots[target], folders, create=True) as (dst, out_fd):
+            dest = os.path.join(dst, name_out)
+
+            def opener(directory):
+                return lambda p, flags: os.open(p, flags | getattr(os, "O_NOFOLLOW", 0), dir_fd=directory)
+
+            with open(source, "rb", opener=opener(fd)) as original:
+                if _version(os.fstat(original.fileno())) != _version(info):
+                    raise ImageError(409, "Source changed")
+                try:
+                    copy = open(dest, "xb", opener=opener(out_fd))
+                except FileExistsError:
+                    existing = os.stat(dest, dir_fd=out_fd, follow_symlinks=False)
+                    if _is_link(existing) or not stat.S_ISREG(existing.st_mode):
+                        raise ImageError(409, "Invalid album copy")
+                    with open(dest, "rb", opener=opener(out_fd)) as prior:
+                        while True:
+                            chunk = original.read(1024 * 1024)
+                            if chunk != prior.read(1024 * 1024):
+                                raise ImageError(409, "Album copy was edited")
+                            if not chunk:
+                                break
+                else:
+                    try:
+                        with copy:
+                            shutil.copyfileobj(original, copy, 1024 * 1024)
+                            if _version(os.fstat(original.fileno())) != _version(info):
+                                raise ImageError(409, "Source changed")
+                    except Exception:
+                        os.unlink(dest, dir_fd=out_fd)
+                        raise
+    return dict(type=target, filename=name_out, subfolder="/".join(folders))

@@ -10,7 +10,7 @@ from aiohttp import web
 import folder_paths
 from server import PromptServer
 
-from .management import (ImageError, archive_path, asset_listing, check_roots,
+from .management import (ImageError, album_asset, archive_path, asset_listing, check_roots,
                          delete_all, inputs_enabled, manage_asset, open_song, transfer_asset)
 
 NODE_CLASS_MAPPINGS = {}
@@ -29,7 +29,10 @@ def storage_roots():
     return roots
 
 
-def storage_operation(fn):
+def storage_operation(fn=None, *, copies_only=False):
+    if fn is None:
+        return lambda handler: storage_operation(handler, copies_only=copies_only)
+
     @wraps(fn)
     async def handle(request):
         if request.method == "POST":
@@ -53,7 +56,7 @@ def storage_operation(fn):
                     raise ImageError(400, "Invalid asset type")
                 if kind == "archive" or body.get("action") == "archive":
                     os.makedirs(roots["archive"], exist_ok=True)
-                if request.method == "POST" and kind == "input" and not ALLOW_INPUT_REMOVAL:
+                if request.method == "POST" and kind == "input" and not ALLOW_INPUT_REMOVAL and not copies_only:
                     raise ImageError(403, "Input deletion disabled")
                 return fn(roots, body)
 
@@ -157,3 +160,9 @@ async def song(request):
                 remaining -= len(data)
         await response.write_eof()
         return response
+
+
+@routes.post("/comfyroid/album-asset")
+@storage_operation(copies_only=True)
+def prepare_album(roots, body):
+    return web.json_response(album_asset(roots, body))

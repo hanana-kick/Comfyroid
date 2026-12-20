@@ -36,3 +36,7 @@ ZIP 형식의 `.song` 파일은 애셋 한 개로 관리합니다. 미리보기�
 최상위에 패키지와 같은 이름의 FLAC이 있으면 우선 선택합니다. 이름이 다르면 최상위 FLAC이 하나일 때만 재생합니다. `raw/`와 `stems/` 등 하위 폴더는 제외합니다. 무압축 또는 Deflate 방식의 암호화되지 않은 FLAC을 최대 1 GiB까지 지원합니다.
 
 다운로드, 보관, 복원, 삭제는 가사와 메타데이터를 포함한 패키지 전체에 적용됩니다. 전체 삭제 대상에도 `.song`이 포함됩니다.
+
+## 앨범용 파일 복사
+
+`POST /comfyroid/album-asset`에 애셋 목록의 `type`, `filename`, `subfolder`, `version`을 보냅니다. HanaMusicAlbum이 읽을 수 있도록 .song은 output, PNG·JPG·JPEG·WebP는 input 아래의 ComfyroidAlbums 폴더에 복사합니다. 원본을 유지하며 해당 파일의 버전과 내용이 그대로면 이전 복사본을 재사용합니다. 반환값은 복사본의 type, subfolder, filename입니다. 복사본도 일반 애셋이므로 해당 위치를 전체 삭제하면 함께 삭제됩니다.
