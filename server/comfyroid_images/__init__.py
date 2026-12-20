@@ -1,4 +1,4 @@
-"""Optional ComfyUI custom node package for managing completed image outputs."""
+"""Optional file operations for trusted ComfyUI servers."""
 
 import asyncio
 import logging
@@ -8,49 +8,52 @@ from aiohttp import web
 import folder_paths
 from server import PromptServer
 
-from .management import ImageError, manage_image, delete_input
-
+from .management import ImageError, list_assets, manage_asset
 
 NODE_CLASS_MAPPINGS = {}
 routes = PromptServer.instance.routes
+storage_lock = asyncio.Lock()
 
 
-@routes.get("/comfyroid/capabilities")
-async def capabilities(request):
-    return web.json_response({"image_management": True, "asset_management": True,
-                              "input_delete": os.getenv("COMFYROID_DELETE_INPUTS") == "1"})
+def storage_root(kind):
+    if kind == "input":
+        return folder_paths.get_input_directory()
+    if kind == "output":
+        return folder_paths.get_output_directory()
+    raise ImageError(400, "Invalid asset type")
 
 
-@routes.post("/comfyroid/input/delete")
-@routes.post("/comfyroid/image")
-async def change_image(request):
-    def error(status, message):
-        return web.json_response({"success": False, "error": message}, status=status)
+@routes.get("/comfyroid/assets")
+async def assets(request):
+    try:
+        root = storage_root(request.query.get("type"))
+        return web.json_response({"files": await asyncio.to_thread(list_assets, root)})
+    except ImageError as exc:
+        return web.json_response({"error": str(exc)}, status=exc.status)
 
+
+@routes.post("/comfyroid/asset")
+async def change_asset(request):
     if request.content_type != "application/json":
-        return error(415, "Expected application/json")
+        return web.json_response({"error": "Expected JSON"}, status=415)
     try:
         body = await request.json()
-    except (ValueError, LookupError):
-        return error(400, "Invalid JSON")
-
-    try:
-        if request.path.endswith("/input/delete"):
-            if os.getenv("COMFYROID_DELETE_INPUTS") != "1":
-                return error(403, "Input deletion is disabled")
-            await asyncio.to_thread(delete_input, folder_paths.get_input_directory(), body)
-        else:
-            await asyncio.to_thread(
-                manage_image, PromptServer.instance.prompt_queue,
-                folder_paths.get_output_directory(), body,
-            )
+        if not isinstance(body, dict):
+            raise ImageError(400, "Expected object")
+        root = storage_root(body.get("type"))
+        if body["type"] == "input" and os.getenv("COMFYROID_DELETE_INPUTS") != "1":
+            raise ImageError(403, "Input deletion disabled")
+        async with storage_lock:
+            await asyncio.to_thread(manage_asset, root, body)
+    except ValueError:
+        return web.json_response({"error": "Invalid JSON"}, status=400)
     except ImageError as exc:
-        return error(exc.status, str(exc))
+        return web.json_response({"error": str(exc)}, status=exc.status)
     except FileExistsError:
-        return error(409, "Destination already exists")
+        return web.json_response({"error": "Destination already exists"}, status=409)
     except FileNotFoundError:
-        return error(404, "Image not found")
+        return web.json_response({"error": "Asset not found"}, status=404)
     except OSError:
-        logging.exception("Comfyroid image operation failed")
-        return error(500, "Could not modify output file")
+        logging.exception("Comfyroid storage operation failed")
+        return web.json_response({"error": "Storage error"}, status=500)
     return web.json_response({"success": True})

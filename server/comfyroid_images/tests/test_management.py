@@ -2,12 +2,10 @@ import copy
 import os
 from pathlib import Path
 import tempfile
-from threading import Lock
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from management import ImageError, manage_image, delete_input
+from management import ImageError, manage_asset, list_assets
 
 
 class ImageTests(unittest.TestCase):
@@ -23,52 +21,46 @@ class ImageTests(unittest.TestCase):
         self.sibling = dict(self.image, filename="2.png")
         self.node = {"images": [self.image, self.sibling]}
         self.history = {"abc": {"outputs": {"1": self.node}, "prompt": ["preserved"]}}
-        self.queue = SimpleNamespace(history=self.history, mutex=Lock())
-        self.body = dict(prompt_id="abc", image=self.image, new_name=None)
+        self.body = dict(list_assets(self.root)[0], type="output", delete=True)
 
     def test_audio_delete_preserves_other_outputs(self):
         track = dict(self.image, filename="song.flac")
         path = self.source.with_name(track["filename"])
         path.write_bytes(b"track")
         self.node["audio"] = [track]
-        self.apply(image=track)
+        manage_asset(self.root, dict(next(f for f in list_assets(self.root) if f["filename"] == track["filename"]), type="output", delete=True))
         self.assertFalse(path.exists())
         self.assertTrue(self.source.exists())
-        self.assertEqual(self.history["abc"]["outputs"]["1"]["audio"], [])
+        self.assertEqual(self.history["abc"]["outputs"]["1"]["audio"], [track])
 
     def test_input_delete_requires_explicit_action_and_safe_path(self):
-        item = dict(self.image, type="input")
-        for bad in [item, dict(item, delete=True, subfolder=".."), dict(item, delete=True, type="output")]:
+        item = dict(list_assets(self.root)[0], type="input")
+        for bad in [item, dict(item, delete=True, subfolder=".."), dict(item, delete=True, type="temp")]:
             with self.assertRaises(ImageError):
-                delete_input(self.root, bad)
+                manage_asset(self.root, bad)
         self.assertTrue(self.source.exists())
-        delete_input(self.root, dict(item, delete=True))
+        manage_asset(self.root, dict(item, delete=True))
         self.assertFalse(self.source.exists())
 
     def apply(self, **overrides):
-        manage_image(self.queue, self.root, {**self.body, **overrides})
+        body = self.body.copy()
+        if "new_name" in overrides:
+            body.pop("delete", None)
+        body.update(overrides.pop("image", {}))
+        manage_asset(self.root, {**body, **overrides})
 
-    def test_rename_all_references_preserves_cache_and_other_images(self):
-        self.history["xyz"] = {"outputs": {"2": self.node}}
+    def test_rename_preserves_history(self):
+        before = copy.deepcopy(self.history)
         self.apply(new_name=self.target.name)
         self.assertFalse(self.source.exists())
         self.assertEqual(self.target.read_bytes(), b"original")
-        for entry in self.history.values():
-            node = next(iter(entry["outputs"].values()))
-            self.assertEqual(node["images"], [dict(self.image, filename=self.target.name), self.sibling])
-        self.assertEqual(self.image["filename"], "1.png")
-        self.assertEqual(self.node["images"], [self.image, self.sibling])
-        self.assertEqual(self.history["abc"]["prompt"], ["preserved"])
+        self.assertEqual(self.history, before)
 
-    def test_delete_preserves_siblings_and_removes_empty_prompts(self):
-        self.history["xyz"] = {"outputs": {"2": {"images": [self.image]}}}
-        self.history["abc"]["outputs"]["3"] = {"images": [self.image], "text": ["note"]}
+    def test_delete_independent_of_history(self):
+        self.history.clear()
         self.apply()
         self.assertFalse(self.source.exists())
-        self.assertNotIn("xyz", self.history)
-        self.assertEqual(self.history["abc"]["outputs"], {
-            "1": {"images": [self.sibling]}, "3": {"images": [], "text": ["note"]},
-        })
+        self.assertEqual(list_assets(self.root), [])
 
     def test_delete_in_output_root_leaves_other_folders_and_types(self):
         root_file = self.root / "1.png"
@@ -76,43 +68,38 @@ class ImageTests(unittest.TestCase):
         root_image = {"type": "output", "filename": "1.png"}
         preview = dict(root_image, type="temp")
         self.node["images"] = [root_image, self.image, preview]
-        self.apply(image=dict(root_image, subfolder=""))
+        self.apply(image=next(f for f in list_assets(self.root) if not f["subfolder"]))
         self.assertFalse(root_file.exists())
         self.assertTrue(self.source.exists())
-        self.assertEqual(self.history["abc"]["outputs"]["1"]["images"], [self.image, preview])
+        self.assertEqual(self.history["abc"]["outputs"]["1"]["images"], [root_image, self.image, preview])
 
-    def test_missing_or_wrong_prompt_cannot_delete(self):
-        before = copy.deepcopy(self.history)
-        for changes in (dict(prompt_id="missing"), dict(image=dict(self.image, filename="3.png"))):
-            with self.assertRaises(ImageError) as caught:
-                self.apply(**changes)
-            self.assertEqual(caught.exception.status, 404)
+    def test_replaced_file_is_not_deleted(self):
+        self.source.write_bytes(b"replacement")
+        with self.assertRaises(ImageError) as caught:
+            self.apply()
+        self.assertEqual(caught.exception.status, 409)
         self.assertTrue(self.source.exists())
-        self.assertEqual(self.history, before)
 
     def test_invalid_path_type_or_implicit_delete(self):
-        del self.body["new_name"]
+        del self.body["delete"]
         with self.assertRaises(ImageError):
             self.apply()
-        self.body["new_name"] = None
+        self.body["delete"] = True
         for value in ("../escape.png", "/tmp/a.png", r"..\a.png", "a.exe", "", ".file.png", 1):
             with self.subTest(value=value), self.assertRaises(ImageError):
                 self.apply(new_name=value)
-        for changes in (dict(type="temp"), dict(type="input"), dict(filename="../1.png"),
+        for changes in (dict(type="temp"), dict(filename="../1.png"),
                         dict(subfolder="a/../batch"), dict(subfolder="/batch"), dict(filename="x.py")):
             with self.subTest(changes=changes), self.assertRaises(ImageError) as caught:
                 self.apply(image=dict(self.image, **changes))
             self.assertEqual(caught.exception.status, 400)
         self.assertTrue(self.source.exists())
 
-    def test_rename_never_overwrites_or_reuses_stale_history_name(self):
+    def test_rename_never_overwrites(self):
         before = copy.deepcopy(self.history)
         self.target.write_bytes(b"preserve")
         with self.assertRaises(FileExistsError):
             self.apply(new_name=self.target.name)
-        with self.assertRaises(ImageError) as caught:
-            self.apply(new_name=self.sibling["filename"])
-        self.assertEqual(caught.exception.status, 409)
         self.assertEqual(self.source.read_bytes(), b"original")
         self.assertEqual(self.target.read_bytes(), b"preserve")
         self.assertEqual(self.history, before)
@@ -130,7 +117,6 @@ class ImageTests(unittest.TestCase):
         unlink = os.unlink
 
         def fail_on_source(path, **kwargs):
-            self.assertTrue(self.queue.mutex.locked())
             if path == self.source.name:
                 raise PermissionError()
             unlink(path, **kwargs)

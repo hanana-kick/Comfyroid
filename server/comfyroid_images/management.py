@@ -1,4 +1,4 @@
-"""File and history operations. No ComfyUI imports needed for tests."""
+"""Storage operations. No ComfyUI imports needed for tests."""
 
 from contextlib import contextmanager
 import os
@@ -38,75 +38,6 @@ def _check_component(value):
             raise ImageError(400, "Invalid Windows filename")
 
 
-def _check_request(body):
-    if not isinstance(body, dict) or "new_name" not in body:
-        raise ImageError(400, "Explicit new_name required")
-    prompt_id, image, new_name = body.get("prompt_id"), body.get("image"), body["new_name"]
-    if not isinstance(prompt_id, str) or not prompt_id:
-        raise ImageError(400, "Invalid prompt_id")
-    if not isinstance(image, dict) or image.get("type") != "output":
-        raise ImageError(400, "Only output images are supported")
-    name, folder = image.get("filename"), image.get("subfolder", "")
-    _check_component(name)
-    if not isinstance(folder, str):
-        raise ImageError(400, "Invalid subfolder")
-    parts = folder.replace(os.sep, "/").split("/") if folder else []
-    for part in parts:
-        _check_component(part)
-    extension = os.path.splitext(name)[1].lower()
-    if extension not in ASSET_EXTENSIONS or (new_name is not None and extension not in IMAGE_EXTENSIONS):
-        raise ImageError(400, "Unsupported image type")
-    if new_name is not None:
-        _check_component(new_name)
-        if os.path.splitext(new_name)[1].lower() != extension:
-            raise ImageError(400, "Keep the original file extension")
-    return prompt_id, name, folder, parts, new_name
-
-
-def _history_changes(history, prompt_id, name, folder, new_name):
-    # Copy only affected nodes. A history entry can share nested data with the
-    # executor's cache or other prompts that reused a cached result.
-    changes = {}
-    for key, entry in history.items():
-        outputs = entry.get("outputs", {})
-        updated = None
-        for node_id, node in outputs.items():
-            if not isinstance(node, dict):
-                continue
-            changed = node.copy()
-            for field, values in node.items():
-                if not isinstance(values, list):
-                    continue
-                remaining = []
-                for item in values:
-                    if (isinstance(item, dict) and item.get("type") == "output"
-                            and item.get("subfolder", "") == folder):
-                        if item.get("filename") == name:
-                            if new_name is not None:
-                                remaining.append(dict(item, filename=new_name))
-                            continue
-                        if new_name is not None and item.get("filename") == new_name:
-                            raise ImageError(409, "Destination already referenced by history")
-                    remaining.append(item)
-                if remaining != values:
-                    if remaining or len(node) > 1:
-                        changed[field] = remaining
-                    else:
-                        del changed[field]
-            if changed != node:
-                if updated is None:
-                    updated = outputs.copy()
-                if changed:
-                    updated[node_id] = changed
-                else:
-                    del updated[node_id]
-        if updated is not None:
-            changes[key] = dict(entry, outputs=updated) if updated else None
-    if prompt_id not in changes:
-        raise ImageError(404, "No matching output in this prompt's history")
-    return changes
-
-
 def _is_link(info):
     return stat.S_ISLNK(info.st_mode) or (
         getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -138,12 +69,14 @@ def _output_folder(root, parts):
         os.close(fd)
 
 
-def _modify_file(root, parts, name, new_name):
+def _modify_file(root, parts, name, new_name, version):
     with _output_folder(root, parts) as (path, fd):
         source = os.path.join(path, name)
         info = os.stat(source, dir_fd=fd, follow_symlinks=False)
         if _is_link(info) or not stat.S_ISREG(info.st_mode):
             raise ImageError(400, "Expected a regular image file")
+        if version != _version(info):
+            raise ImageError(409, "File changed since listing")
         if new_name is None:
             os.unlink(source, dir_fd=fd)
             return
@@ -162,26 +95,49 @@ def _modify_file(root, parts, name, new_name):
             raise
 
 
-def manage_image(queue, output_dir, body):
-    prompt_id, name, folder, parts, new_name = _check_request(body)
-    with queue.mutex:
-        changes = _history_changes(queue.history, prompt_id, name, folder, new_name)
-        _modify_file(output_dir, parts, name, new_name)
-        for key, entry in changes.items():
-            if entry is None:
-                del queue.history[key]
-            else:
-                queue.history[key] = entry
+def _version(info):
+    return f"{info.st_mtime_ns}:{info.st_size}:{info.st_ino}"
 
-def delete_input(root, body):
-    if not isinstance(body, dict) or body.get("type") != "input" or body.get("delete") is not True:
-        raise ImageError(400, "Explicit input deletion required")
+
+def list_assets(root):
+    if _is_link(os.lstat(root)):
+        raise ImageError(400, "Linked root not allowed")
+    result = []
+    for path, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and not _is_link(os.lstat(os.path.join(path, d)))]
+        folder = os.path.relpath(path, root).replace(os.sep, "/")
+        for name in names:
+            if name.startswith(".") or os.path.splitext(name)[1].lower() not in ASSET_EXTENSIONS:
+                continue
+            try:
+                info = os.lstat(os.path.join(path, name))
+            except FileNotFoundError:
+                continue
+            if not _is_link(info) and stat.S_ISREG(info.st_mode):
+                result.append(dict(filename=name, subfolder="" if folder == "." else folder,
+                                   modified=info.st_mtime_ns // 1_000_000, version=_version(info)))
+    return sorted(result, key=lambda item: item["modified"], reverse=True)
+
+
+def manage_asset(root, body):
+    if not isinstance(body, dict) or body.get("type") not in ("input", "output"):
+        raise ImageError(400, "Invalid asset type")
     name = body.get("filename")
     _check_component(name)
     folder = body.get("subfolder", "")
-    if not isinstance(folder, str) or os.path.splitext(name)[1].lower() not in ASSET_EXTENSIONS:
-        raise ImageError(400, "Invalid input asset")
+    extension = os.path.splitext(name)[1].lower()
+    if not isinstance(folder, str) or extension not in ASSET_EXTENSIONS:
+        raise ImageError(400, "Invalid asset")
     parts = folder.split("/") if folder else []
     for part in parts:
         _check_component(part)
-    _modify_file(root, parts, name, None)
+    if body.get("delete") is True and "new_name" not in body:
+        destination = None
+    elif body["type"] == "output" and "delete" not in body:
+        destination = body.get("new_name")
+        _check_component(destination)
+        if os.path.splitext(destination)[1].lower() != extension:
+            raise ImageError(400, "Keep the original extension")
+    else:
+        raise ImageError(400, "Specify a single action")
+    _modify_file(root, parts, name, destination, body.get("version"))
