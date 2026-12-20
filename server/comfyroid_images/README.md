@@ -40,3 +40,11 @@ ZIP 형식의 `.song` 파일은 애셋 한 개로 관리합니다. 미리보기�
 ## 앨범용 파일 복사
 
 `POST /comfyroid/album-asset`에 애셋 목록의 `type`, `filename`, `subfolder`, `version`을 보냅니다. HanaMusicAlbum이 읽을 수 있도록 .song은 output, PNG·JPG·JPEG·WebP는 input 아래의 ComfyroidAlbums 폴더에 복사합니다. 원본을 유지하며 해당 파일의 버전과 내용이 그대로면 이전 복사본을 재사용합니다. 반환값은 복사본의 type, subfolder, filename입니다. 복사본도 일반 애셋이므로 해당 위치를 전체 삭제하면 함께 삭제됩니다.
+
+## 앨범 원본 자동 보관
+
+ComfyUI-HanaMusic과 함께 설치하면 ComfyroidAlbum 노드를 사용할 수 있습니다. 맥 앱에서 자동 보관을 켠 실행 요청에만 이 노드를 사용합니다. 기존 HanaMusicAlbum 노드의 동작은 그대로 유지됩니다. 확장 업데이트 시 album.py도 함께 설치하고 ComfyUI를 재시작하세요.
+
+완성본을 output/albums에 저장한 뒤 곡 수와 파일을 확인하고 선택한 원본을 comfyroid_archive/output/albums/앨범명에 모읍니다. 맥 앱에는 보관 아래 앨범명으로 표시됩니다. 기존 보관곡도 같은 폴더로 옮기며 같은 파일명이 있으면 번호를 붙입니다. 복사본과 원본의 내용이 일치할 때만 앨범 준비용 곡 복사본을 정리합니다. 커버 이미지는 이동하지 않습니다.
+
+가져온 원본의 이동에는 입력 삭제 권한이 필요합니다. 보관과 원본 저장소는 하드 링크를 지원하는 동일 파일 시스템에 있어야 합니다. 이동에 실패해도 이미 생성된 앨범은 유지됩니다. 보관한 원본을 복원하면 output/albums/앨범명으로 돌아갑니다.

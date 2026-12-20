@@ -166,3 +166,43 @@ async def song(request):
 @storage_operation(copies_only=True)
 def prepare_album(roots, body):
     return web.json_response(album_asset(roots, body))
+
+
+class ComfyroidAlbum:
+    """Opt-in execution variant. Keep unmodified HanaMusic workflows unchanged."""
+    CATEGORY = "Comfyroid"
+    FUNCTION = "run"
+    OUTPUT_NODE = True
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("summary",)
+
+    @staticmethod
+    def provider():
+        import nodes
+        return nodes.NODE_CLASS_MAPPINGS.get("HanaMusicAlbum")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        node = cls.provider()
+        return node.INPUT_TYPES() if node else {"required": {}}
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
+
+    def run(self, **inputs):
+        from .album import plan_album, archive_album, verify_release
+        node = self.provider()
+        if not node:
+            raise RuntimeError("ComfyUI-HanaMusic 확장이 필요합니다.")
+        with storage_lock:
+            roots = storage_roots()
+            plan = plan_album(roots, inputs["album"], inputs["songs"], ALLOW_INPUT_REMOVAL)
+        result = node().run(**inputs)
+        with storage_lock:
+            verify_release(roots, result, len(plan[1]))
+            archive_album(roots, plan)
+        return result
+
+
+NODE_CLASS_MAPPINGS["ComfyroidAlbum"] = ComfyroidAlbum

@@ -297,6 +297,10 @@ def open_song(root, query):
         raise
 
 
+def _album_key(kind, parts, name, version):
+    return hashlib.sha256(json.dumps([kind, parts, name, version]).encode()).hexdigest()[:24]
+
+
 def album_asset(roots, body):
     """Copy only between the roots required by HanaMusicAlbum, never move an original."""
     import shutil
@@ -321,7 +325,7 @@ def album_asset(roots, body):
         info = os.stat(source, dir_fd=fd, follow_symlinks=False)
         if _is_link(info) or not stat.S_ISREG(info.st_mode) or _version(info) != body.get("version"):
             raise ImageError(409, "File changed since listing")
-        key = hashlib.sha256(json.dumps([kind, parts, name, _version(info)]).encode()).hexdigest()[:24]
+        key = _album_key(kind, parts, name, _version(info))
         folders = ["ComfyroidAlbums", key]
         with _output_folder(roots[target], folders, create=True) as (dst, out_fd):
             dest = os.path.join(dst, name_out)
