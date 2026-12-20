@@ -62,10 +62,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.FilterChip
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.net.toUri
-import androidx.compose.foundation.horizontalScroll
+import com.comfyroid.data.comfy.ComfyImage
 import com.comfyroid.data.comfy.AssetKind
 import com.comfyroid.data.comfy.extension
 import com.comfyroid.data.comfy.kind
@@ -957,8 +954,12 @@ private fun ResultsContent(
             failed = true
         }
     }
-    val results = remember(state.history, files, imported, grouping) {
-        assetEntries(if (imported) emptyList() else state.history, files.orEmpty(), grouping)
+    var query by rememberSaveable(imported) { mutableStateOf("") }
+    var kind by rememberSaveable(imported) { mutableStateOf<AssetKind?>(null) }
+    var active by remember { mutableStateOf<HistoryEntry?>(null) }
+    active?.let { AssetViewer(it.images.first(), imageUrl(server, it.images.first()), it.createdAt) { active = null } }
+    val results = remember(state.history, files, imported, grouping, query, kind, types) {
+        assetEntries(if (imported) emptyList() else state.history, files.orEmpty(), grouping, query, kind, types)
     }
     val groups = remember(results, grouping, unknown, types) {
         buildResultGroups(results, grouping, unknown, types)
@@ -968,21 +969,16 @@ private fun ResultsContent(
         Tab(imported, { imported = true }, text = { Text(stringResource(R.string.assets_imported)) })
     }
     Column(Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for (option in ResultGrouping.entries) {
-                if (imported && option == ResultGrouping.Model) continue
-                FilterChip(selected = grouping == option, onClick = { grouping = option },
-                    label = { Text(stringResource(option.label)) })
-            }
-        }
+        AssetFilters(query, { query = it }, kind, { kind = it }, grouping, { grouping = it }, imported)
         if (failed) ErrorCard(stringResource(R.string.assets_failed), { retry++ }, stringResource(R.string.results))
         if (results.isEmpty()) {
             if (!failed) {
                 if (files == null || (!imported && state.loadingResults)) LoadingState()
-                else EmptyMessage(
+                else if (kind != null || query.isNotBlank()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.asset_no_match))
+                    }
+                } else EmptyMessage(
                     stringResource(if (imported) R.string.imports_empty else R.string.results_empty_title),
                     stringResource(if (imported) R.string.imports_help else R.string.results_empty_body),
                 )
@@ -990,7 +986,7 @@ private fun ResultsContent(
             return@Column
         }
 
-        key(imported, grouping) {
+        key(imported, grouping, query, kind) {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 140.dp),
                 modifier = Modifier.fillMaxSize(),
@@ -1012,6 +1008,7 @@ private fun ResultsContent(
                             entry = entry,
                             server = server,
                             onOpen = onOpen,
+                            onFile = { active = entry },
                             modifier = Modifier.animateItem(),
                         )
                     }
@@ -1026,43 +1023,12 @@ private fun ResultTile(
     entry: HistoryEntry,
     server: Server,
     onOpen: (ViewerSelection) -> Unit,
+    onFile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val image = entry.images.first()
     if (!image.isImageFile()) {
-        val context = LocalContext.current
-        Card(onClick = {
-            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(image.extension) ?: "*/*"
-            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
-                .setDataAndType(imageUrl(server, image).toUri(), mime)
-            try {
-                context.startActivity(intent)
-            } catch (_: android.content.ActivityNotFoundException) {
-                android.widget.Toast.makeText(context, R.string.asset_no_app, android.widget.Toast.LENGTH_SHORT).show()
-            }
-        }, modifier = modifier, shape = MaterialTheme.shapes.medium) {
-            Column(Modifier.fillMaxWidth().aspectRatio(1f).padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
-                        val icon = when (image.kind) {
-                            AssetKind.Audio -> R.drawable.ic_audio_asset
-                            AssetKind.Video -> R.drawable.ic_gallery
-                            else -> R.drawable.ic_download
-                        }
-                        Icon(painterResource(icon), stringResource(image.kind.title()), Modifier.size(38.dp).padding(8.dp))
-                    }
-                    Text(image.extension.uppercase().ifBlank { "—" }, style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(image.filename.substringBeforeLast('.'), style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val date = entry.createdAt?.let { java.text.DateFormat.getDateTimeInstance(
-                    java.text.DateFormat.SHORT, java.text.DateFormat.SHORT,
-                ).format(java.util.Date(it)) }
-                Text(date ?: stringResource(image.kind.title()), style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        AssetTile(image, imageUrl(server, image), entry.createdAt, modifier, onFile)
         return
     }
     val thumbnail = remember(entry.promptId) { ResultThumbnail() }
@@ -1107,19 +1073,34 @@ internal enum class ResultGrouping(val label: Int) {
     Date(R.string.group_by_date), Extension(R.string.group_extension), Type(R.string.group_type), Model(R.string.group_by_model)
 }
 
-private fun AssetKind.title() = when (this) {
+internal fun AssetKind.title() = when (this) {
     AssetKind.Image -> R.string.asset_image
     AssetKind.Audio -> R.string.asset_audio
     AssetKind.Video -> R.string.asset_video
+    AssetKind.Mesh -> R.string.asset_mesh
     AssetKind.Text -> R.string.asset_text
     AssetKind.Other -> R.string.asset_other
 }
 
 // Retain the image pager for each job, but never put files with different group keys in one tile.
-internal fun assetEntries(history: List<HistoryEntry>, indexed: List<HistoryEntry>, grouping: ResultGrouping): List<HistoryEntry> {
+internal fun assetEntries(
+    history: List<HistoryEntry>, indexed: List<HistoryEntry>, grouping: ResultGrouping,
+    query: String = "", kind: AssetKind? = null, types: Map<AssetKind, String> = emptyMap(),
+): List<HistoryEntry> {
+    val terms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     val seen = mutableSetOf<Triple<String, String, String>>()
+    fun matches(file: ComfyImage): Boolean {
+        if (terms.isEmpty()) return true
+        val value = "${file.filename} ${file.kind} ${types[file.kind].orEmpty()}".lowercase()
+        return terms.all { it in value }
+    }
     return (history + indexed).flatMap { job ->
-        job.images.filter { (job.standalone || it.type != "input") && seen.add(Triple(it.type, it.subfolder, it.filename)) }
+        job.images.filter { file ->
+            (job.standalone || file.type != "input") &&
+                (kind == null || kind == file.kind) &&
+                matches(file) &&
+                seen.add(Triple(file.type, file.subfolder, file.filename))
+        }
             .groupBy { file ->
                 when {
                     !file.isImageFile() -> file

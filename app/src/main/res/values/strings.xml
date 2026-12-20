@@ -83,4 +83,16 @@
     <string name="asset_text">Text</string>
     <string name="asset_other">Other</string>
     <string name="asset_no_app">No compatible app found.</string>
+    <string name="asset_mesh">3D</string>
+    <string name="asset_search">Name, extension or file type</string>
+    <string name="asset_all">All types</string>
+    <string name="asset_no_match">No matching files</string>
+    <string name="asset_clear">Clear search</string>
+    <string name="asset_play">Play</string>
+    <string name="asset_pause">Pause</string>
+    <string name="asset_failed">Unable to preview this file.</string>
+    <string name="asset_external">Open in another app</string>
+    <string name="asset_mesh_hint">Drag to rotate · Pinch to zoom</string>
+    <string name="asset_truncated">Only the beginning of this file is shown.</string>
+    <string name="asset_preview_audio">Waveform preview</string>
 </resources>

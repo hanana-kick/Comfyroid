@@ -15,14 +15,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-internal enum class AssetKind { Image, Audio, Video, Text, Other }
+internal enum class AssetKind { Image, Audio, Video, Mesh, Text, Other }
 
 internal val ComfyImage.extension get() = filename.substringAfterLast('.', "").lowercase()
 internal val ComfyImage.kind get() = when {
     isImageFile() -> AssetKind.Image
     extension in setOf("flac", "mp3", "wav", "ogg", "opus", "aac", "m4a", "aiff", "wma") -> AssetKind.Audio
     extension in setOf("mp4", "webm", "mkv", "mov", "avi", "m4v", "mpeg", "mpg") -> AssetKind.Video
-    extension in setOf("txt", "json", "csv", "lrc", "srt", "vtt", "md") -> AssetKind.Text
+    extension in setOf("obj", "stl", "glb", "gltf", "ply") -> AssetKind.Mesh
+    extension in setOf("txt", "json", "csv", "lrc", "srt", "vtt", "md", "log", "yaml", "yml", "xml", "html", "ass", "abc", "tsv") -> AssetKind.Text
     else -> AssetKind.Other
 }
 
@@ -71,11 +72,14 @@ internal class AssetLibrary(
     private suspend fun inputs(server: Server): List<HistoryEntry> {
         val paths = sortedSetOf<String>()
         var available = false
-        for ((loader, key) in listOf("LoadImage" to "image", "LoadAudio" to "audio", "LoadVideo" to "file")) {
+        val loaders = listOf("LoadImage" to "image", "LoadAudio" to "audio", "LoadVideo" to "file",
+            "Load3D" to "model_file", "LoadText" to "file")
+        for ((loader, key) in loaders) {
             try {
-                val spec = parseInputSpecs(schema(server, loader))[key] ?: continue
+                val definition = schema(server, loader)
+                val spec = parseInputSpecs(definition)[key] ?: continue
                 available = true
-                paths += spec.choices.map { it.replace('\\', '/') }
+                paths += spec.choices.filter { it.isNotBlank() && !it.equals("none", ignoreCase = true) }.map { it.replace('\\', '/') }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IOException) {
