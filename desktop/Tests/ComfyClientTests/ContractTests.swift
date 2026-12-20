@@ -46,3 +46,18 @@ func previewDemo() async throws {
         if tab == .output { #expect(!rows.isEmpty) }
     }
 }
+
+@Test func manageWorkflows() throws {
+    let client = try ComfyClient("localhost:8188/base")
+    let url = try client.moveURL("a b.json", to: "music/a +.json")
+    #expect(url.path(percentEncoded: true) == "/base/userdata/workflows%2Fa%20b.json/move/workflows%2Fmusic%2Fa%20%2B.json")
+    #expect(throws: ClientError.self) { try client.moveURL("A.json", to: "../B.json") }
+    #expect(throws: ClientError.self) { try client.userFileURL("a/%2f/comfyroid.folder") }
+    var source = try fixture("workflow")
+    source["extra"] = ["comfyroid": ["appFlow": ["version": 1], "keep": 1], "other": true] as [String: Any]
+    let updated = try ComfyClient.removingLayout(source)
+    let extra = try #require(updated["extra"] as? [String: Any])
+    #expect(extra["other"] as? Bool == true)
+    #expect(extra["comfyroid"] as? [String: Int] == ["keep": 1])
+    #expect(ComfyClient.parseGraph(updated).nodes.count == 2)
+}

@@ -54,7 +54,18 @@ struct Workspace: View {
     @State private var connecting = false
     @State private var page: Library? = .app
     @State private var folder = ""
-    @State private var selected: String?
+    @State private var selection = Set<String>()
+    @State private var operation: LibraryAction?
+    @State private var targets: [Item] = []
+    private var selected: String? { selection.count == 1 ? selection.first : nil }
+    private var chosen: [Item] { results.filter { selection.contains($0.id) } }
+
+    private func actions(_ files: [Item], toolbar: Bool = false) -> some View {
+        LibraryActions(library: current, files: files, rows: rows, allowClear: toolbar && search.isEmpty) { action in
+            targets = action == .clear ? rows : files
+            operation = action
+        }
+    }
     @State private var search = ""
     @State private var revision = 0
     @State private var rows: [Item] = []
@@ -114,6 +125,9 @@ struct Workspace: View {
                             search = ""
                         }.keyboardShortcut("[")
                     }
+                    if client != nil && current != .queue {
+                        Menu("관리", systemImage: "ellipsis.circle") { actions(chosen, toolbar: true) }
+                    }
                     Button("새로고침", systemImage: "arrow.clockwise") { revision += 1 }
                         .disabled(client == nil).keyboardShortcut("r")
                     Button("서버 추가", systemImage: "plus") { connecting = true }
@@ -133,6 +147,8 @@ struct Workspace: View {
                     }
                 }
                 .id([client.base.absoluteString, current.rawValue, row.id, String(revision)])
+            } else if selection.count > 1 {
+                ContentUnavailableView("\(chosen.count)개 선택", systemImage: "checkmark.circle")
             } else if client == nil {
                 ContentUnavailableView {
                     Label("ComfyUI 서버 연결", systemImage: "server.rack")
@@ -147,6 +163,13 @@ struct Workspace: View {
         }
         .toolbarBackground(.hidden, for: .windowToolbar)
         .onAppear { if server == nil { server = servers.first; connecting = servers.isEmpty } }
+        .sheet(item: $operation) { op in
+            if let client {
+                LibrarySheet(client: client, library: current, folder: folder, files: targets, action: op) {
+                    revision += 1
+                }
+            }
+        }
         .sheet(isPresented: $connecting) {
             ConnectSheet { url in
                 servers = Array(([url] + servers.filter { $0 != url }).prefix(12))
@@ -154,11 +177,12 @@ struct Workspace: View {
                 connecting = false
             }
         }
-        .onChange(of: page) { folder = ""; search = ""; selected = nil }
+        .onChange(of: search) { selection.formIntersection(Set(results.map(\.id))) }
+        .onChange(of: page) { folder = ""; search = ""; selection.removeAll() }
         .onChange(of: selected) {
             if let row = results.first(where: { $0.id == selected }), row.kind == .folder {
                 folder = row.path
-                selected = nil
+                selection.removeAll()
                 search = ""
             }
         }
@@ -194,7 +218,7 @@ struct Workspace: View {
                 }
             } else { ContentUnavailableView("\(current.title) 없음", systemImage: current.symbol) }
         } else {
-            List(results, selection: $selected) { row in
+            List(results, selection: $selection) { row in
                 HStack(spacing: 10) {
                     if row.mediaType?.conforms(to: .image) == true, let url = row.preview {
                         AsyncImage(url: url) { image in image.resizable().scaledToFill() }
@@ -214,6 +238,11 @@ struct Workspace: View {
                 }.frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                 .padding(.vertical, 7)
                 .contentShape(Rectangle())
+                .contextMenu {
+                    if row.kind == .asset || row.kind == .flow {
+                        actions(selection.contains(row.id) ? chosen : [row])
+                    }
+                }
             }.listStyle(.inset(alternatesRowBackgrounds: false))
         }
     }
@@ -222,7 +251,7 @@ struct Workspace: View {
         server = url
         if let url { servers = [url] + servers.filter { $0 != url } }
         UserDefaults.standard.set(servers, forKey: "servers")
-        folder = ""; selected = nil; search = ""; revision += 1
+        folder = ""; selection.removeAll(); search = ""; revision += 1
     }
 
     private func forget(_ url: String) {
@@ -231,7 +260,7 @@ struct Workspace: View {
     }
 
     private func reload() async {
-        rows = []; selected = nil; failure = nil; loading = false
+        rows = []; selection.removeAll(); failure = nil; loading = false
         guard let client else { return }
         loading = true
         do {

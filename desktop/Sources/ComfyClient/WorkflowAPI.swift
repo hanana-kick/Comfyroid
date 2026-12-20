@@ -1,7 +1,7 @@
 import Foundation
 import UniformTypeIdentifiers
 
-private final class WriteDelegate: NSObject, URLSessionTaskDelegate {
+final class WriteDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
@@ -9,7 +9,7 @@ private final class WriteDelegate: NSObject, URLSessionTaskDelegate {
 }
 
 extension ComfyClient {
-    private func fetch(_ url: URL) async throws -> Data {
+    func fetch(_ url: URL) async throws -> Data {
         let (data, response) = try await URLSession.shared.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
         guard let http = response as? HTTPURLResponse else { throw ClientError.unexpected }
         guard (200..<300).contains(http.statusCode) else { throw ClientError.status(http.statusCode) }
@@ -48,7 +48,7 @@ extension ComfyClient {
         return try Workflow(path: path, source: source, schemas: schemas)
     }
 
-    private func post(_ url: URL, data: Data, contentType: String = "application/json") async throws -> Data {
+    func post(_ url: URL, data: Data, contentType: String = "application/json") async throws -> Data {
         var request = URLRequest(url: url, timeoutInterval: 120)
         request.httpMethod = "POST"
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")

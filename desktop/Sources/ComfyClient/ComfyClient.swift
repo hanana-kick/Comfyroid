@@ -17,6 +17,8 @@ public struct Item: Identifiable, Sendable {
     public var original: URL?
     public var modified: Date?
     public var version: String?
+    public var canRemove = false
+    public var snapshot: String?
 }
 
 public struct Graph: Sendable {
@@ -110,7 +112,8 @@ public struct ComfyClient: Sendable {
                 let original = assetURL(library, name, folder, original: true)
                 let date = (file["modified"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue / 1000) }
                 return Item(id: path, name: name, kind: .asset, subtitle: ext.uppercased(), path: path,
-                            preview: assetURL(library, name, folder), original: original, modified: date, version: file["version"] as? String)
+                            preview: assetURL(library, name, folder), original: original, modified: date, version: file["version"] as? String,
+                            canRemove: obj["can_remove"] as? Bool == true, snapshot: obj["snapshot"] as? String)
             }
         }
     }
@@ -168,8 +171,13 @@ public struct ComfyClient: Sendable {
     }
 
     public func graphURL(_ path: String) throws -> URL {
+        guard path.lowercased().hasSuffix(".json") else { throw ClientError.invalidAddress }
+        return try userFileURL(path)
+    }
+
+    func userFileURL(_ path: String) throws -> URL {
         let segments = path.components(separatedBy: "/")
-        guard path.lowercased().hasSuffix(".json"), !path.contains("\\"),
+        guard path.rangeOfCharacter(from: .controlCharacters) == nil, !path.contains("\\"),
               path.range(of: "%[a-fA-F0-9]{2}", options: .regularExpression) == nil,
               segments.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
               var parts = URLComponents(url: base.appending(path: "userdata"), resolvingAgainstBaseURL: false),

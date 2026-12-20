@@ -94,6 +94,24 @@ func serverDryRun() async throws {
 func albumFixture() async throws {
     let port = try #require(ProcessInfo.processInfo.environment["COMFYROID_ALBUM_FIXTURE"].flatMap(UInt16.init))
     let client = try ComfyClient("http://127.0.0.1:\(port)")
+    let name = "테스트 +.song"
+    let url = client.assetURL(.output, name, "").appending(path: "lyrics")
+    let (lyrics, _) = try await URLSession.shared.data(from: url)
+    #expect(String(decoding: lyrics, as: UTF8.self) == "첫 줄\n둘째 줄")
+    let output = try await client.list(.output)
+    let song = try #require(output.first { $0.name == name })
+    let destination = try await client.changeAsset(song, in: .output, change: .transfer)
+    #expect(destination == "archive/output/" + name)
+    let archive = try await client.list(.archive)
+    let moved = try #require(archive.first { $0.name == name })
+    let restored = try await client.changeAsset(moved, in: .archive, change: .transfer)
+    #expect(restored == "output/" + name)
+    let restoredFiles = try await client.list(.output)
+    let file = try #require(restoredFiles.first { $0.name == name })
+    _ = try await client.changeAsset(file, in: .output, change: .rename("renamed.song"))
+    let renamed = try await client.list(.output)
+    let changed = try #require(renamed.first { $0.name == "renamed.song" })
+    _ = try await client.changeAsset(changed, in: .output, change: .delete)
     for source in [Library.output, .input, .archive] {
         for role in [AlbumAsset.cover, .songs] {
             let files = try await client.list(source)
