@@ -60,7 +60,15 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.FilterChip
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.net.toUri
+import androidx.compose.foundation.horizontalScroll
+import com.comfyroid.data.comfy.AssetKind
+import com.comfyroid.data.comfy.extension
+import com.comfyroid.data.comfy.kind
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
@@ -333,7 +341,7 @@ fun ServerScreen(
                             },
                         )
                     } else {
-                        ResultsContent(state, server) { viewer = it }
+                        ResultsContent(state, server, viewModel) { viewer = it }
                     }
                 }
             }
@@ -924,79 +932,89 @@ private fun QueueEntryHeader(entry: QueueEntry, modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ResultsContent(
     state: ServerUiState,
     server: Server,
+    viewModel: ServerViewModel,
     onOpen: (ViewerSelection) -> Unit,
 ) {
-    var grouping by rememberSaveable { mutableStateOf(ResultGrouping.Date) }
+    var imported by rememberSaveable { mutableStateOf(false) }
+    var grouping by rememberSaveable(imported) { mutableStateOf(ResultGrouping.Date) }
     val unknown = stringResource(R.string.unknown)
-    val results = remember(state.history) {
-        state.history.mapNotNull { entry ->
-            val images = entry.images.filter { it.isImageFile() }
-            if (images.isEmpty()) null else entry.copy(images = images)
+    val types = AssetKind.entries.associateWith { stringResource(it.title()) }
+    var retry by remember { mutableStateOf(0) }
+    var files by remember(imported) { mutableStateOf<List<HistoryEntry>?>(null) }
+    var failed by remember(imported) { mutableStateOf(false) }
+    LaunchedEffect(imported, retry) {
+        failed = false
+        try {
+            files = viewModel.assets(imported)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
         }
     }
-
-    if (results.isEmpty()) {
-        if (state.loadingResults) {
-            LoadingState()
-        } else if (state.error == null && !state.isLoading) {
-            EmptyMessage(
-                title = stringResource(R.string.results_empty_title),
-                body = stringResource(R.string.results_empty_body),
-            )
-        }
-        return
+    val results = remember(state.history, files, imported, grouping) {
+        assetEntries(if (imported) emptyList() else state.history, files.orEmpty(), grouping)
     }
-
-    val groups = remember(results, grouping, unknown) {
-        buildResultGroups(results, grouping, unknown)
+    val groups = remember(results, grouping, unknown, types) {
+        buildResultGroups(results, grouping, unknown, types)
     }
-
+    PrimaryTabRow(selectedTabIndex = if (imported) 1 else 0) {
+        Tab(!imported, { imported = false }, text = { Text(stringResource(R.string.assets_generated)) })
+        Tab(imported, { imported = true }, text = { Text(stringResource(R.string.assets_imported)) })
+    }
     Column(Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FilterChip(
-                selected = grouping == ResultGrouping.Date,
-                onClick = { grouping = ResultGrouping.Date },
-                label = { Text(stringResource(R.string.group_by_date)) },
-            )
-            FilterChip(
-                selected = grouping == ResultGrouping.Model,
-                onClick = { grouping = ResultGrouping.Model },
-                label = { Text(stringResource(R.string.group_by_model)) },
-            )
+            for (option in ResultGrouping.entries) {
+                if (imported && option == ResultGrouping.Model) continue
+                FilterChip(selected = grouping == option, onClick = { grouping = option },
+                    label = { Text(stringResource(option.label)) })
+            }
+        }
+        if (failed) ErrorCard(stringResource(R.string.assets_failed), { retry++ }, stringResource(R.string.results))
+        if (results.isEmpty()) {
+            if (!failed) {
+                if (files == null || (!imported && state.loadingResults)) LoadingState()
+                else EmptyMessage(
+                    stringResource(if (imported) R.string.imports_empty else R.string.results_empty_title),
+                    stringResource(if (imported) R.string.imports_help else R.string.results_empty_body),
+                )
+            }
+            return@Column
         }
 
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 140.dp),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = navigationBarsContentPadding(bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            groups.forEach { group ->
-                item(span = { GridItemSpan(maxLineSpan) }, key = "header-${group.key}") {
-                    Text(
-                        text = group.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-                items(group.entries, key = { it.promptId }) { entry ->
-                    ResultTile(
-                        entry = entry,
-                        server = server,
-                        onOpen = onOpen,
-                        modifier = Modifier.animateItem(),
-                    )
+        key(imported, grouping) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 140.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = navigationBarsContentPadding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                groups.forEach { group ->
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "header-${group.key}") {
+                        Text(
+                            text = group.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                    items(group.entries, key = { it.promptId + ":" + group.key + ":" + it.images.first().toString() }) { entry ->
+                        ResultTile(
+                            entry = entry,
+                            server = server,
+                            onOpen = onOpen,
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
                 }
             }
         }
@@ -1011,6 +1029,42 @@ private fun ResultTile(
     modifier: Modifier = Modifier,
 ) {
     val image = entry.images.first()
+    if (!image.isImageFile()) {
+        val context = LocalContext.current
+        Card(onClick = {
+            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(image.extension) ?: "*/*"
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+                .setDataAndType(imageUrl(server, image).toUri(), mime)
+            try {
+                context.startActivity(intent)
+            } catch (_: android.content.ActivityNotFoundException) {
+                android.widget.Toast.makeText(context, R.string.asset_no_app, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }, modifier = modifier, shape = MaterialTheme.shapes.medium) {
+            Column(Modifier.fillMaxWidth().aspectRatio(1f).padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape) {
+                        val icon = when (image.kind) {
+                            AssetKind.Audio -> R.drawable.ic_audio_asset
+                            AssetKind.Video -> R.drawable.ic_gallery
+                            else -> R.drawable.ic_download
+                        }
+                        Icon(painterResource(icon), stringResource(image.kind.title()), Modifier.size(38.dp).padding(8.dp))
+                    }
+                    Text(image.extension.uppercase().ifBlank { "—" }, style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(image.filename.substringBeforeLast('.'), style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val date = entry.createdAt?.let { java.text.DateFormat.getDateTimeInstance(
+                    java.text.DateFormat.SHORT, java.text.DateFormat.SHORT,
+                ).format(java.util.Date(it)) }
+                Text(date ?: stringResource(image.kind.title()), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        return
+    }
     val thumbnail = remember(entry.promptId) { ResultThumbnail() }
     Card(
         onClick = { onOpen(ViewerSelection(entry, thumbnail)) },
@@ -1049,7 +1103,32 @@ private fun ResultTile(
     }
 }
 
-private enum class ResultGrouping { Date, Model }
+internal enum class ResultGrouping(val label: Int) {
+    Date(R.string.group_by_date), Extension(R.string.group_extension), Type(R.string.group_type), Model(R.string.group_by_model)
+}
+
+private fun AssetKind.title() = when (this) {
+    AssetKind.Image -> R.string.asset_image
+    AssetKind.Audio -> R.string.asset_audio
+    AssetKind.Video -> R.string.asset_video
+    AssetKind.Text -> R.string.asset_text
+    AssetKind.Other -> R.string.asset_other
+}
+
+// Retain the image pager for each job, but never put files with different group keys in one tile.
+internal fun assetEntries(history: List<HistoryEntry>, indexed: List<HistoryEntry>, grouping: ResultGrouping): List<HistoryEntry> {
+    val seen = mutableSetOf<Triple<String, String, String>>()
+    return (history + indexed).flatMap { job ->
+        job.images.filter { (job.standalone || it.type != "input") && seen.add(Triple(it.type, it.subfolder, it.filename)) }
+            .groupBy { file ->
+                when {
+                    !file.isImageFile() -> file
+                    grouping == ResultGrouping.Extension -> file.extension
+                    else -> AssetKind.Image
+                }
+            }.values.map { job.copy(images = it) }
+    }.sortedByDescending { it.createdAt }
+}
 
 private data class ResultGroup(
     val key: String,
@@ -1061,6 +1140,7 @@ private fun buildResultGroups(
     history: List<HistoryEntry>,
     grouping: ResultGrouping,
     unknown: String,
+    types: Map<AssetKind, String>,
 ): List<ResultGroup> = when (grouping) {
     ResultGrouping.Date -> history
         .groupBy { entry ->
@@ -1081,8 +1161,15 @@ private fun buildResultGroups(
             )
         }
 
-    ResultGrouping.Model -> history
-        .groupBy { it.graph.modelName ?: unknown }
+    else -> history
+        .groupBy {
+            val file = it.images.first()
+            when (grouping) {
+                ResultGrouping.Type -> types.getValue(file.kind)
+                ResultGrouping.Extension -> file.extension.uppercase().ifEmpty { unknown }
+                else -> it.graph.modelName ?: unknown
+            }
+        }
         .entries
         .sortedBy { it.key.lowercase() }
         .map { (model, entries) -> ResultGroup(key = model, title = model, entries = entries) }

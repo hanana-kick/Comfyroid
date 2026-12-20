@@ -103,7 +103,7 @@ internal fun ResultImageActions(
             IconButton(onClick = { onShowInfo(true) }) {
                 Icon(Icons.Filled.Info, stringResource(R.string.info))
             }
-            IconButton(
+            if (!entry.standalone) IconButton(
                 enabled = !downloading && image.type == "output",
                 onClick = { action = EditAction.Delete },
             ) {
@@ -267,13 +267,13 @@ private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, note: String, 
                         )
                     }
                 }
-                if (image.type == "output") {
+                if (!entry.standalone && image.type == "output") {
                     IconButton(onClick = onEdit) {
                         Icon(Icons.Filled.Edit, stringResource(R.string.image_edit))
                     }
                 }
             }
-            if (image.type != "output") {
+            if (!entry.standalone && image.type != "output") {
                 Text(stringResource(R.string.image_preview_only), style = MaterialTheme.typography.bodySmall)
             }
             HorizontalDivider(Modifier.padding(top = 12.dp))
@@ -281,24 +281,26 @@ private fun MetadataPanel(entry: HistoryEntry, image: ComfyImage, note: String, 
         if (note.isNotBlank()) {
             item { MetadataRow(stringResource(R.string.image_note), note) }
         }
-        item { MetadataRow(stringResource(R.string.prompt), entry.promptId) }
-        item {
-            MetadataRow(
-                label = stringResource(R.string.status),
-                value = entry.status ?: if (entry.completed) "completed" else "unknown",
-            )
-        }
-        item {
-            MetadataRow(
-                label = stringResource(R.string.model),
-                value = entry.graph.modelName ?: stringResource(R.string.unknown),
-            )
-        }
-        item {
-            MetadataRow(
-                label = stringResource(R.string.node_count),
-                value = entry.nodeCount.toString(),
-            )
+        if (!entry.standalone) {
+            item { MetadataRow(stringResource(R.string.prompt), entry.promptId) }
+            item {
+                MetadataRow(
+                    label = stringResource(R.string.status),
+                    value = entry.status ?: if (entry.completed) "completed" else "unknown",
+                )
+            }
+            item {
+                MetadataRow(
+                    label = stringResource(R.string.model),
+                    value = entry.graph.modelName ?: stringResource(R.string.unknown),
+                )
+            }
+            item {
+                MetadataRow(
+                    label = stringResource(R.string.node_count),
+                    value = entry.nodeCount.toString(),
+                )
+            }
         }
         entry.createdAt?.let { timestamp ->
             item {

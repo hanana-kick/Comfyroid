@@ -15,7 +15,7 @@
     <string name="servers_empty_title">No servers yet</string>
     <string name="servers_empty_body">Add a ComfyUI server to browse its results and queue.</string>
 
-    <string name="results">Results</string>
+    <string name="results">Assets</string>
     <string name="queue">Queue</string>
     <string name="workflows">Workflows</string>
     <string name="refresh">Refresh</string>
@@ -27,8 +27,8 @@
     <string name="pending_count">Pending (%1$d)</string>
     <string name="queue_empty_title">Queue is empty</string>
     <string name="queue_empty_body">Queued prompts will show up here.</string>
-    <string name="results_empty_title">No results yet</string>
-    <string name="results_empty_body">Generated outputs from this server will appear here.</string>
+    <string name="results_empty_title">No generated assets</string>
+    <string name="results_empty_body">Files generated on this server will appear here.</string>
 
     <string name="no_images">No images</string>
     <string name="prompt_number">Prompt #%1$d</string>
@@ -70,4 +70,17 @@
         <item quantity="one">%1$d node</item>
         <item quantity="other">%1$d nodes</item>
     </plurals>
+    <string name="assets_generated">Generated</string>
+    <string name="assets_imported">Imported</string>
+    <string name="imports_empty">No imported assets</string>
+    <string name="imports_help">Files uploaded to this server will appear here.</string>
+    <string name="assets_failed">Could not load the asset list.</string>
+    <string name="group_extension">Extension</string>
+    <string name="group_type">File type</string>
+    <string name="asset_image">Images</string>
+    <string name="asset_audio">Audio</string>
+    <string name="asset_video">Video</string>
+    <string name="asset_text">Text</string>
+    <string name="asset_other">Other</string>
+    <string name="asset_no_app">No compatible app found.</string>
 </resources>

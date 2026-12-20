@@ -36,6 +36,7 @@ class ComfyApi(
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),
 ) {
+    internal val assets = AssetLibrary(client, ::nodeSchema)
     private val json = Json { ignoreUnknownKeys = true }
     private val webSocketClient = client.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -288,10 +289,10 @@ class ComfyApi(
             else -> WorkflowGraph()
         }
         val images = (entry["outputs"] as? JsonObject).orEmpty().values.flatMap { node ->
-            ((node as? JsonObject)?.get("images") as? JsonArray)
-                .orEmpty()
-                .mapNotNull(::parseImage)
-        }
+            (node as? JsonObject).orEmpty().values.flatMap { output ->
+                (output as? JsonArray).orEmpty().mapNotNull(::parseImage)
+            }
+        }.distinct()
         val createdAt = (status?.get("messages") as? JsonArray)
             ?.firstNotNullOfOrNull { message ->
                 val parts = message as? JsonArray ?: return@firstNotNullOfOrNull null
@@ -444,7 +445,8 @@ internal fun JsonObject.toWorkflowGraph(): WorkflowGraph {
 }
 
 fun imageUrl(server: Server, image: ComfyImage): String =
-    Uri.parse("${server.baseUrl}/view")
+    if (image.assetId != null) "${server.baseUrl}/api/assets/${Uri.encode(image.assetId)}/content"
+    else Uri.parse("${server.baseUrl}/view")
         .buildUpon()
         .appendQueryParameter("filename", image.filename)
         .appendQueryParameter("subfolder", image.subfolder)

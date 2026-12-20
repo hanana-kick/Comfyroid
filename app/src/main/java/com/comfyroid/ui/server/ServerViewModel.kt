@@ -176,6 +176,8 @@ class ServerViewModel(
         viewModelScope.launch { load() }
     }
 
+    internal suspend fun assets(imported: Boolean) = api.assets.list(server, imported)
+
     fun showResults(visible: Boolean) {
         viewingResults = visible
         if (visible) {

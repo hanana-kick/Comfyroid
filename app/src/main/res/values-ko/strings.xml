@@ -15,7 +15,7 @@
     <string name="servers_empty_title">서버를 추가하세요</string>
     <string name="servers_empty_body">ComfyUI 서버를 추가해 생성 결과와 큐를 확인하세요.</string>
 
-    <string name="results">생성된 결과</string>
+    <string name="results">애셋</string>
     <string name="queue">큐</string>
     <string name="workflows">워크플로우 목록</string>
     <string name="refresh">새로고침</string>
@@ -27,8 +27,8 @@
     <string name="pending_count">대기 중 (%1$d)</string>
     <string name="queue_empty_title">큐가 비어 있습니다</string>
     <string name="queue_empty_body">대기 중인 프롬프트가 여기에 표시됩니다.</string>
-    <string name="results_empty_title">결과가 없습니다</string>
-    <string name="results_empty_body">이 서버의 생성 결과가 여기에 표시됩니다.</string>
+    <string name="results_empty_title">생성된 애셋이 없습니다</string>
+    <string name="results_empty_body">이 서버에서 생성한 파일이 여기에 표시됩니다.</string>
 
     <string name="no_images">이미지 없음</string>
     <string name="prompt_number">프롬프트 #%1$d</string>
@@ -68,4 +68,17 @@
     <plurals name="nodes_count">
         <item quantity="other">노드 %1$d개</item>
     </plurals>
+    <string name="assets_generated">생성됨</string>
+    <string name="assets_imported">가져옴</string>
+    <string name="imports_empty">가져온 애셋이 없습니다</string>
+    <string name="imports_help">이 서버에 업로드한 파일이 여기에 표시됩니다.</string>
+    <string name="assets_failed">애셋 목록을 불러오지 못했습니다.</string>
+    <string name="group_extension">확장자</string>
+    <string name="group_type">파일 형식</string>
+    <string name="asset_image">이미지</string>
+    <string name="asset_audio">오디오</string>
+    <string name="asset_video">동영상</string>
+    <string name="asset_text">텍스트</string>
+    <string name="asset_other">기타</string>
+    <string name="asset_no_app">파일을 열 수 있는 앱이 없습니다.</string>
 </resources>

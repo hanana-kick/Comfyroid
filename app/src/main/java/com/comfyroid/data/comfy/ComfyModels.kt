@@ -4,6 +4,7 @@ data class ComfyImage(
     val filename: String,
     val subfolder: String,
     val type: String,
+    val assetId: String? = null,
 )
 
 data class QueueEntry(
@@ -26,6 +27,7 @@ data class HistoryEntry(
     val images: List<ComfyImage>,
     val graph: WorkflowGraph = WorkflowGraph(),
     val createdAt: Long? = null,
+    val standalone: Boolean = false,
 ) {
     val nodeCount: Int get() = graph.nodes.size
 }
