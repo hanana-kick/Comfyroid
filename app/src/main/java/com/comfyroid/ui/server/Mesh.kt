@@ -10,8 +10,20 @@ private const val MAX_VERTICES = 600_000
 private const val MAX_TRIANGLES = 600_000
 private val whitespace = Regex("\\s+")
 
+internal data class MeshCamera(
+    val yaw: Float = 0.48f,
+    val pitch: Float = -0.25f,
+    val zoom: Float = 1f,
+    // Pan in units of the viewport's shorter edge, independent of raster resolution.
+    val panX: Float = 0f,
+    val panY: Float = 0f,
+)
+
 // XYZ coordinates and triangle indices, normalized once for preview and interactive rotation.
 internal class Mesh private constructor(private val points: FloatArray, private val faces: IntArray) {
+    private val radius = sqrt((points.indices step 3).maxOf { i ->
+        points[i] * points[i] + points[i+1] * points[i+1] + points[i+2] * points[i+2]
+    })
     internal val triangleCount get() = faces.size / 3
 
     companion object {
@@ -204,11 +216,20 @@ internal class Mesh private constructor(private val points: FloatArray, private 
         }
     }
 
-    // Orthographic projection with a depth buffer, so occluded faces stay hidden during rotation.
-    internal fun pixels(size: Int, yaw: Float, pitch: Float): IntArray {
-        val rgb = IntArray(size * size)
-        val depth = FloatArray(rgb.size) { Float.NEGATIVE_INFINITY }
+    internal fun pixels(size: Int, yaw: Float, pitch: Float) = pixels(size, size, MeshCamera(yaw, pitch))
+
+    internal fun pixels(width: Int, height: Int, camera: MeshCamera): IntArray {
+        val (yaw, pitch, zoom, panX, panY) = camera
+        val edge = min(width, height).toFloat()
+        // Fit the bounding sphere at rest. Keep the eye outside it even at maximum zoom.
+        val distance = 6f * radius / zoom.coerceIn(0.4f, 5f)
+        val focal = 2.78f * edge
+        val centerX = width * 0.5f + panX * edge
+        val centerY = height * 0.5f + panY * edge
+        val rgb = IntArray(width * height)
+        val depth = FloatArray(rgb.size)
         val p = FloatArray(points.size)
+        val view = FloatArray(points.size)
         val c = cos(yaw)
         val s = sin(yaw)
         val cp = cos(pitch)
@@ -216,12 +237,17 @@ internal class Mesh private constructor(private val points: FloatArray, private 
         for (i in points.indices step 3) {
             val x = c * points[i] + s * points[i+2]
             val z = -s * points[i] + c * points[i+2]
-            p[i] = size * (0.5f + x * 0.72f)
-            p[i+1] = size * (0.5f - (cp * points[i+1] - sp * z) * 0.72f)
-            p[i+2] = size * (sp * points[i+1] + cp * z) * 0.72f
+            view[i] = x
+            view[i+1] = sp * z - cp * points[i+1]
+            view[i+2] = sp * points[i+1] + cp * z
+            // Reciprocal depth interpolates linearly in screen space.
+            val inverse = 1f / (distance - view[i+2])
+            p[i] = centerX + x * focal * inverse
+            p[i+1] = centerY + view[i+1] * focal * inverse
+            p[i+2] = inverse
         }
         // Reject pathological overlapping triangles before they monopolize the preview workers.
-        var budget = size.toLong() * size * 180
+        var budget = width.toLong() * height * 180
         for (f in faces.indices step 3) {
             val a = faces[f]*3
             val b = faces[f+1]*3
@@ -236,15 +262,23 @@ internal class Mesh private constructor(private val points: FloatArray, private 
             val vz = p[d+2]-p[a+2]
             val det = ux*vy - uy*vx
             if (abs(det) < 0.00001f) continue
-            val nx = uy*vz - uz*vy
-            val ny = uz*vx - ux*vz
-            val light = ((-0.38f*nx - 0.65f*ny + 0.65f*det) * sign(det) / sqrt(nx*nx+ny*ny+det*det)).coerceIn(-1f,1f)
+            // Illuminate in camera space so translating or zooming never distorts the normal.
+            val ax = view[b] - view[a]
+            val ay = view[b+1] - view[a+1]
+            val az = view[b+2] - view[a+2]
+            val bx = view[d] - view[a]
+            val by = view[d+1] - view[a+1]
+            val bz = view[d+2] - view[a+2]
+            val nx = ay*bz - az*by
+            val ny = az*bx - ax*bz
+            val nz = ax*by - ay*bx
+            val light = ((-0.38f*nx - 0.65f*ny + 0.65f*nz) * sign(det) / sqrt(nx*nx+ny*ny+nz*nz)).coerceIn(-1f,1f)
             val value = (100 + 94*light).toInt()
             val color = (255 shl 24) or ((value+6) shl 16) or ((value+32) shl 8) or (value+60)
             val left = max(0, min(x, min(p[b],p[d])).toInt())
-            val right = min(size-1, max(x, max(p[b],p[d])).toInt())
+            val right = min(width-1, max(x, max(p[b],p[d])).toInt())
             val top = max(0, min(y, min(p[b+1],p[d+1])).toInt())
-            val bottom = min(size-1, max(y, max(p[b+1],p[d+1])).toInt())
+            val bottom = min(height-1, max(y, max(p[b+1],p[d+1])).toInt())
             if (left > right || top > bottom) continue
             budget -= (right - left + 1) * (bottom - top + 1)
             require(budget >= 0)
@@ -253,7 +287,7 @@ internal class Mesh private constructor(private val points: FloatArray, private 
                 val v = ((j-y)*ux - (i-x)*uy)/det
                 if (u < 0 || v < 0 || u+v > 1) continue
                 val z = p[a+2] + u*uz + v*vz
-                val index = j*size+i
+                val index = j*width+i
                 if (z > depth[index]) {
                     depth[index] = z
                     rgb[index] = color
@@ -264,5 +298,8 @@ internal class Mesh private constructor(private val points: FloatArray, private 
     }
 
     fun render(size: Int, yaw: Float, pitch: Float): Bitmap =
-        Bitmap.createBitmap(pixels(size, yaw, pitch), size, size, Bitmap.Config.ARGB_8888)
+        render(size, size, MeshCamera(yaw, pitch))
+
+    fun render(width: Int, height: Int, camera: MeshCamera): Bitmap =
+        Bitmap.createBitmap(pixels(width, height, camera), width, height, Bitmap.Config.ARGB_8888)
 }

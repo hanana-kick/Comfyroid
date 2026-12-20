@@ -23,7 +23,12 @@ import android.view.TextureView
 import androidx.compose.foundation.gestures.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -67,25 +72,30 @@ internal fun AssetContent(file: ComfyImage, url: String, stamp: Long?, active: B
 
 @Composable
 private fun MeshView(mesh: Mesh, controls: Boolean, toggle: () -> Unit) {
-    var translation by remember { mutableStateOf(Offset.Zero) }
-    var angles by remember { mutableStateOf(Offset(0.48f, -0.25f)) }
-    var scale by remember { mutableFloatStateOf(1f) }
+    var camera by remember(mesh) { mutableStateOf(MeshCamera()) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var failed by remember { mutableStateOf(false) }
-    LaunchedEffect(mesh) {
-        snapshotFlow { angles }.conflate().collect { a ->
+    LaunchedEffect(mesh, viewport) {
+        if (viewport == IntSize.Zero) return@LaunchedEffect
+        // Cap software rasterization work, preserving the entire screen's aspect ratio.
+        val ratio = sqrt(900_000f / viewport.width / viewport.height).coerceAtMost(1f)
+        val width = (viewport.width * ratio).roundToInt().coerceAtLeast(1)
+        val height = (viewport.height * ratio).roundToInt().coerceAtLeast(1)
+        snapshotFlow { camera }.conflate().collect { pose ->
             try {
-                frame = withContext(Dispatchers.Default) { mesh.render(640, a.x, a.y).asImageBitmap() }
+                frame = withContext(Dispatchers.Default) { mesh.render(width, height, pose).asImageBitmap() }
                 failed = false
             } catch (_: IllegalArgumentException) {
                 failed = true
             }
         }
     }
-    Box(Modifier.fillMaxSize().clipToBounds().pointerInput(mesh) {
+    Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }.pointerInput(mesh) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             var tap = true
+            var multiTouch = false
             do {
                 val event = awaitPointerEvent()
                 val first = event.changes.first()
@@ -93,19 +103,30 @@ private fun MeshView(mesh: Mesh, controls: Boolean, toggle: () -> Unit) {
                     first.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) tap = false
                 val pan = event.calculatePan()
                 if (event.changes.count { it.pressed } > 1) {
-                    scale = (scale * event.calculateZoom()).coerceIn(0.4f, 5f)
-                    translation = Offset(
-                        (translation.x + pan.x).coerceIn(-size.width * 0.5f, size.width * 0.5f),
-                        (translation.y + pan.y).coerceIn(-size.height * 0.5f, size.height * 0.5f),
+                    multiTouch = true
+                    val edge = minOf(size.width, size.height).toFloat()
+                    val zoom = (camera.zoom * event.calculateZoom()).coerceIn(0.4f, 5f)
+                    val centroid = event.calculateCentroid(useCurrent = false)
+                    val focus = if (centroid.isSpecified) centroid - Offset(size.width / 2f, size.height / 2f) else Offset.Zero
+                    val factor = zoom / camera.zoom
+                    camera = camera.copy(
+                        zoom = zoom,
+                        panX = (camera.panX * factor + (pan.x + focus.x * (1f - factor)) / edge)
+                            .coerceIn(-size.width / (2f * edge), size.width / (2f * edge)),
+                        panY = (camera.panY * factor + (pan.y + focus.y * (1f - factor)) / edge)
+                            .coerceIn(-size.height / (2f * edge), size.height / (2f * edge)),
                     )
-                } else if (!tap) angles += pan * (5f / size.width)
+                } else if (!tap && !multiTouch) {
+                    camera = camera.copy(yaw = camera.yaw + pan.x * 5f / size.width,
+                        pitch = camera.pitch + pan.y * 5f / size.width)
+                }
                 event.changes.forEach { it.consume() }
             } while (event.changes.any { it.pressed })
             if (tap) toggle()
         }
     }, contentAlignment = Alignment.Center) {
         if (failed) Text(stringResource(R.string.asset_failed)) else frame?.let {
-            Image(it, null, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = translation.x; translationY = translation.y })
+            Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         } ?: CircularProgressIndicator()
         AnimatedVisibility(controls, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 112.dp),
             enter = fadeIn(), exit = fadeOut()) {

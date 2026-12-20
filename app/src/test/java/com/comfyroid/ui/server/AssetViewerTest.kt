@@ -49,6 +49,19 @@ class AssetViewerTest {
     }
 
     @Test
+    fun cameraUsesFullPortraitViewportAndKeepsRotatedCorners() {
+        val mesh = Mesh.parse("v -1 -1 -1\nv 1 -1 -1\nv 1 -1 1\nv -1 -1 1\nv 0 1.4 0\nf 1 2 3 4\nf 1 2 5\nf 2 3 5\nf 3 4 5\nf 4 1 5".toByteArray(), "obj")
+        val camera = MeshCamera(yaw = 0.78f, pitch = -0.7f)
+        val centered = mesh.pixels(120, 260, camera)
+        val moved = mesh.pixels(120, 260, camera.copy(panY = 0.5f))
+        assertArrayEquals(centered.copyOfRange(0, 120 * 200), moved.copyOfRange(120 * 60, moved.size))
+        assertTrue(moved.drop(120 * 190).any { it != 0 })
+        val close = mesh.pixels(120, 260, camera.copy(zoom = 2f))
+        assertTrue(close.count { it != 0 } > centered.count { it != 0 })
+        assertTrue(close.take(120 * 70).any { it != 0 } || close.takeLast(120 * 70).any { it != 0 })
+    }
+
+    @Test
     fun simpleStlAndPlyTriangles() {
         val stl = "solid\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendsolid"
         assertEquals(1, Mesh.parse(stl.toByteArray(), "stl").triangleCount)
