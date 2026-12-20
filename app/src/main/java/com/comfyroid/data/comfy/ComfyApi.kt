@@ -468,9 +468,15 @@ internal fun JsonObject.toWorkflowGraph(): WorkflowGraph {
     return WorkflowGraph(nodes = nodes, links = linksById.values.toList())
 }
 
-fun imageUrl(server: Server, image: ComfyImage): String =
-    if (image.assetId != null) "${server.baseUrl}/api/assets/${Uri.encode(image.assetId)}/content"
-    else Uri.parse(server.baseUrl + if (image.type == "archive") "/comfyroid/archive" else "/view")
+internal fun ComfyImage.assetPath(original: Boolean = false): String = when {
+    !original && extension == "song" -> "/comfyroid/song"
+    type == "archive" -> "/comfyroid/archive"
+    else -> "/view"
+}
+
+fun imageUrl(server: Server, image: ComfyImage, original: Boolean = false): String =
+    if (image.assetId != null && (original || image.extension != "song")) "${server.baseUrl}/api/assets/${Uri.encode(image.assetId)}/content"
+    else Uri.parse(server.baseUrl + image.assetPath(original))
         .buildUpon()
         .appendQueryParameter("filename", image.filename)
         .appendQueryParameter("subfolder", image.subfolder)

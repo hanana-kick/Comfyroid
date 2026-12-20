@@ -11,7 +11,7 @@ import folder_paths
 from server import PromptServer
 
 from .management import (ImageError, archive_path, asset_listing, check_roots,
-                         delete_all, inputs_enabled, manage_asset, transfer_asset)
+                         delete_all, inputs_enabled, manage_asset, open_song, transfer_asset)
 
 NODE_CLASS_MAPPINGS = {}
 routes = PromptServer.instance.routes
@@ -108,3 +108,52 @@ def transfer(roots, body):
 @storage_operation
 def clear_assets(roots, body):
     return web.json_response({"success": True, "deleted": delete_all(roots, body)})
+
+
+@routes.get("/comfyroid/song")
+async def song(request):
+    query = dict(request.query)
+
+    def open_track():
+        roots = storage_roots()
+        kind = query.get("type")
+        if kind not in roots:
+            raise ImageError(400, "Invalid asset type")
+        return open_song(roots[kind], query)
+
+    try:
+        raw, audio, size = await asyncio.to_thread(open_track)
+    except ImageError as exc:
+        return web.json_response({"error": str(exc)}, status=exc.status)
+    except OSError:
+        raise web.HTTPNotFound()
+
+    with raw, audio:
+        partial = "Range" in request.headers
+        try:
+            interval = request.http_range
+            start, stop, _ = interval.indices(size)
+            if start >= stop:
+                raise ValueError()
+        except ValueError:
+            raise web.HTTPRequestRangeNotSatisfiable(headers={"Content-Range": f"bytes */{size}"})
+        response = web.StreamResponse(status=206 if partial else 200)
+        response.content_type = "audio/flac"
+        response.content_length = stop - start
+        response.headers["Accept-Ranges"] = "bytes"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if partial:
+            response.headers["Content-Range"] = f"bytes {start}-{stop - 1}/{size}"
+        await response.prepare(request)
+        if request.method != "HEAD":
+            if start:
+                await asyncio.to_thread(audio.seek, start)
+            remaining = stop - start
+            while remaining:
+                data = await asyncio.to_thread(audio.read, min(128 * 1024, remaining))
+                if not data:
+                    break
+                await response.write(data)
+                remaining -= len(data)
+        await response.write_eof()
+        return response

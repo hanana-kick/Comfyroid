@@ -24,6 +24,20 @@ class AssetLibraryTest {
     }.build())
 
     @Test
+    fun songIsOneAudioAssetWithSeparatePreview() = runBlocking {
+        val api = api {
+            200 to """{"files":[{"filename":"mix.SONG","subfolder":"output","modified":123,"version":"v1"}]}"""
+        }
+        val file = api.assets.list(server, AssetTab.Archive).files.single().images.single()
+        assertEquals(AssetKind.Audio, file.kind)
+        assertEquals("/comfyroid/song", file.assetPath())
+        assertEquals("/comfyroid/archive", file.assetPath(original = true))
+        assertEquals("/view", file.copy(type = "output").assetPath(original = true))
+        assertEquals("mix.SONG", file.downloadName())
+        assertEquals("/comfyroid/archive", file.copy(filename = "mix.flac").assetPath())
+    }
+
+    @Test
     fun archiveRequiresExtensionAndNeverFallsBackToInputs() = runBlocking {
         val api = api {
             assertEquals("/comfyroid/assets", it.url.encodedPath)

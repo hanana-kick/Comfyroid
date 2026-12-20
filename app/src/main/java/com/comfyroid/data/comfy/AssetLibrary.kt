@@ -20,7 +20,7 @@ internal enum class AssetKind { Image, Audio, Video, Mesh, Text, Other }
 internal val ComfyImage.extension get() = filename.substringAfterLast('.', "").lowercase()
 internal val ComfyImage.kind get() = when {
     isImageFile() -> AssetKind.Image
-    extension in setOf("flac", "mp3", "wav", "ogg", "opus", "aac", "m4a", "aiff", "wma") -> AssetKind.Audio
+    extension in setOf("song", "flac", "mp3", "wav", "ogg", "opus", "aac", "m4a", "aiff", "wma") -> AssetKind.Audio
     extension in setOf("mp4", "webm", "mkv", "mov", "avi", "m4v", "mpeg", "mpg") -> AssetKind.Video
     extension in setOf("obj", "stl", "glb", "gltf", "ply") -> AssetKind.Mesh
     extension in setOf("txt", "json", "csv", "lrc", "srt", "vtt", "md", "log", "yaml", "yml", "xml", "html", "ass", "abc", "tsv") -> AssetKind.Text

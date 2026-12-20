@@ -88,7 +88,7 @@ private suspend fun <T> withOriginalImage(
     image: ComfyImage,
     save: suspend (ResponseBody, String) -> T,
 ): T {
-    val request = Request.Builder().url(imageUrl(server, image)).build()
+    val request = Request.Builder().url(imageUrl(server, image, original = true)).build()
     downloadClient.newCall(request).execute().use { response ->
         if (response.code != 200) throw IOException("HTTP " + response.code)
         if (!image.isImageFile()) {

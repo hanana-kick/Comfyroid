@@ -65,6 +65,7 @@ import com.comfyroid.R
 import com.comfyroid.data.comfy.ComfyImage
 import com.comfyroid.data.comfy.HistoryEntry
 import com.comfyroid.data.comfy.downloadMimeType
+import com.comfyroid.data.comfy.extension
 import com.comfyroid.data.comfy.downloadName
 import com.comfyroid.data.comfy.isValidImageName
 import java.nio.file.FileAlreadyExistsException
@@ -176,7 +177,8 @@ internal fun PreviewActions(
             MetadataPanel(entry, image, note, tags, onExternal = {
                 try {
                     context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW)
-                        .setDataAndType(imageUrl(viewModel.server, image).toUri(), image.downloadMimeType()))
+                        .setDataAndType(imageUrl(viewModel.server, image).toUri(),
+                            if (image.extension == "song") "audio/flac" else image.downloadMimeType()))
                 } catch (_: android.content.ActivityNotFoundException) {
                     Toast.makeText(context, R.string.asset_no_app, Toast.LENGTH_SHORT).show()
                 }

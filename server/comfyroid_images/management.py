@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import PureWindowsPath
 import stat
+import zipfile
+import zlib
 
 
 IMAGE_EXTENSIONS = {
@@ -15,7 +17,7 @@ IMAGE_EXTENSIONS = {
 
 
 ASSET_EXTENSIONS = IMAGE_EXTENSIONS | {
-    ".flac", ".mp3", ".wav", ".ogg", ".opus", ".aac", ".m4a", ".aiff", ".wma",
+    ".song", ".flac", ".mp3", ".wav", ".ogg", ".opus", ".aac", ".m4a", ".aiff", ".wma",
     ".mp4", ".webm", ".mkv", ".mov", ".avi", ".m4v", ".mpeg", ".mpg",
     ".obj", ".stl", ".glb", ".gltf", ".ply", ".txt", ".json", ".csv", ".lrc",
     ".srt", ".vtt", ".md", ".log", ".yaml", ".yml", ".xml", ".html", ".ass", ".abc", ".tsv",
@@ -254,3 +256,42 @@ def archive_path(root, query):
         if _is_link(info) or not stat.S_ISREG(info.st_mode):
             raise ImageError(404, "Missing file")
     return os.path.join(root, *parts, name)
+
+
+def open_song(root, query):
+    """Return the package stream, seekable FLAC member and audio size. Close both streams."""
+    parts, name = _asset_parts(query)
+    if not name.lower().endswith(".song"):
+        raise ImageError(400, "Expected a song package")
+    with _output_folder(root, parts) as (path, fd):
+        source = os.path.join(path, name)
+        info = os.stat(source, dir_fd=fd, follow_symlinks=False)
+        if _is_link(info) or not stat.S_ISREG(info.st_mode):
+            raise ImageError(400, "Expected a regular song file")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        raw = os.fdopen(os.open(source, flags, dir_fd=fd), "rb")
+    try:
+        # The caller owns both streams. No member is written to disk.
+        with zipfile.ZipFile(raw) as package:
+            tracks = [m for m in package.infolist() if m.filename.lower().endswith(".flac")
+                      and "/" not in m.filename and "\\" not in m.filename and not m.filename.startswith(".")]
+            expected = name[:-5].casefold() + ".flac"
+            matches = [m for m in tracks if m.filename.casefold() == expected] or tracks
+            if len(matches) != 1:
+                raise ImageError(422, "Missing or ambiguous main FLAC")
+            track = matches[0]
+            if (track.flag_bits & 1 or track.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                    or not 4 <= track.file_size <= 1024 ** 3):
+                raise ImageError(422, "Unsupported song track")
+            audio = package.open(track)
+            if audio.read(4) != b"fLaC":
+                audio.close()
+                raise ImageError(422, "Invalid FLAC header")
+            audio.seek(0)
+            return raw, audio, track.file_size
+    except (zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError, UnicodeError) as exc:
+        raw.close()
+        raise ImageError(422, "Invalid song package") from exc
+    except Exception:
+        raw.close()
+        raise
