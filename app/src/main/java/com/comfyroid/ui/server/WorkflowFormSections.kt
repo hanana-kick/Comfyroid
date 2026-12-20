@@ -7,15 +7,14 @@ import com.comfyroid.data.comfy.GraphNode
 
 internal data class FormSection(val title: String, val fields: List<FormField>)
 
-internal data class FormField(val node: GraphNode, val index: Int, val label: String? = null) {
+internal data class FormField(val node: GraphNode, val index: Int, val label: String? = null, val defaultValue: String? = null) {
     val input get() = node.inputs[index]
     val address get() = node.id to input.name
 }
 
 // A layout may reorder or relabel editable inputs. It cannot add parameters,
 // change a widget's type, or remove newly introduced fields from the form.
-internal fun WorkflowRun.formSections(): List<FormSection> {
-    val automatic = formNodes.mapNotNull { node ->
+internal fun WorkflowRun.automaticSections(): List<FormSection> = formNodes.mapNotNull { node ->
         val fields = node.inputs.mapIndexedNotNull { index, input ->
             if (canEdit(node, input)) FormField(node, index) else null
         }
@@ -23,9 +22,16 @@ internal fun WorkflowRun.formSections(): List<FormSection> {
     }.sortedByDescending { group ->
         group.fields.any { spec(it.node, it.input)?.upload != null }
     }
+
+internal fun WorkflowRun.formSections(): List<FormSection> {
+    val automatic = automaticSections()
     val layout = embeddedLayout ?: return automatic
     val available = automatic.flatMap { it.fields }.groupBy { it.address }
     val assigned = mutableSetOf<Pair<String, String>>()
+    for (ref in layout.hidden) {
+        val key = ref.nodeId to ref.input
+        if (available[key]?.size == 1) assigned.add(key)
+    }
     return buildList {
         for (section in layout.sections) {
             if (section.title.isBlank()) continue
@@ -33,7 +39,7 @@ internal fun WorkflowRun.formSections(): List<FormSection> {
                 val address = reference.nodeId to reference.input
                 val field = available[address]?.singleOrNull() ?: return@mapNotNull null
                 if (!assigned.add(address)) return@mapNotNull null
-                field.copy(label = reference.label?.takeIf { it.isNotBlank() })
+                field.copy(label = reference.label?.takeIf { it.isNotBlank() }, defaultValue = reference.defaultValue)
             }
             if (fields.isNotEmpty()) add(FormSection(section.title, fields))
         }
@@ -48,7 +54,17 @@ internal fun WorkflowRun.currentLayout() = AppFlowLayout(
     version = 1,
     sections = formSections().map { section ->
         AppFlowSection(section.title, section.fields.map { field ->
-            AppFlowField(field.node.id, field.input.name, field.label)
+            AppFlowField(field.node.id, field.input.name, field.label, field.defaultValue)
         })
     },
+    hidden = embeddedLayout?.hidden.orEmpty(),
 )
+
+internal fun WorkflowRun.hiddenFields(): List<FormField> {
+    val refs = embeddedLayout?.hidden.orEmpty().associateBy { it.nodeId to it.input }
+    if (refs.isEmpty()) return emptyList()
+    return automaticSections().flatMap { it.fields }.groupBy { it.address }.mapNotNull { (key, matches) ->
+        val ref = refs[key] ?: return@mapNotNull null
+        matches.singleOrNull()?.copy(label = ref.label, defaultValue = ref.defaultValue)
+    }
+}

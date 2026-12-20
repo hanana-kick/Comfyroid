@@ -63,7 +63,7 @@ internal fun WorkflowForm(session: WorkflowRun) {
                         color = MaterialTheme.colorScheme.primary,
                     )
                     for (field in section.fields) key(field.node.id, field.index) {
-                        val label = field.label ?: fieldLabel(field.input.name)
+                        val label = field.displayLabel()
                         WorkflowInput(field.node, field.index, session, label, form = true)
                     }
                 }
@@ -73,7 +73,10 @@ internal fun WorkflowForm(session: WorkflowRun) {
 }
 
 @Composable
-private fun fieldLabel(name: String): String = when (name) {
+internal fun FormField.displayLabel() = label ?: input.label ?: fieldLabel(input.name)
+
+@Composable
+internal fun fieldLabel(name: String): String = when (name) {
     "audio" -> stringResource(R.string.form_audio)
     "image" -> stringResource(R.string.form_image)
     "video" -> stringResource(R.string.form_video)

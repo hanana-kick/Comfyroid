@@ -44,9 +44,11 @@ class WorkflowRun internal constructor(
     private val scope: CoroutineScope,
     initial: WorkflowDocument,
 ) {
-    private var document by mutableStateOf(initial)
+    internal var document by mutableStateOf(initial)
+        private set
     val graph get() = document.graph
     internal val embeddedLayout by lazy { initial.appFlowLayout() }
+    private val initialized = mutableSetOf<Pair<String, String>>()
     private val changes = mutableStateMapOf<Pair<String, Int>, String>()
     private val specs = mutableStateMapOf<String, Map<String, NodeInputSpec>>()
     private val loading = mutableSetOf<String>()
@@ -133,6 +135,12 @@ class WorkflowRun internal constructor(
             // Preserve choices added by uploads when retrying another class or subgraph port.
             specs[type] = fields + specs[type].orEmpty()
             document = document.resolveLegacyWidgets(type, specs.getValue(type))
+        }
+        if (embeddedLayout != null) {
+            for (field in formSections().flatMap { it.fields } + hiddenFields()) {
+                val value = field.defaultValue ?: continue
+                if (initialized.add(field.address)) change(field.node, field.index, value)
+            }
         }
     }
 

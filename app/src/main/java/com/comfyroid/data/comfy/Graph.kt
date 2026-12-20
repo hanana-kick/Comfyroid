@@ -8,6 +8,7 @@ data class GraphInput(
     val linkedSlot: Int? = null,
     val widgetIndex: Int? = null,
     val kind: String? = null,
+    val label: String? = null,
 ) {
     val isEditable: Boolean get() = linkedNodeId == null && kind != null
 }

@@ -10,13 +10,13 @@ import kotlinx.serialization.json.encodeToJsonElement
 
 // This namespace belongs to Comfyroid. Leave ComfyUI's linearData and linearMode alone.
 @Serializable
-internal data class AppFlowLayout(val version: Int, val sections: List<AppFlowSection>)
+internal data class AppFlowLayout(val version: Int, val sections: List<AppFlowSection>, val hidden: List<AppFlowField> = emptyList())
 
 @Serializable
 internal data class AppFlowSection(val title: String, val fields: List<AppFlowField>)
 
 @Serializable
-internal data class AppFlowField(val nodeId: String, val input: String, val label: String? = null)
+internal data class AppFlowField(val nodeId: String, val input: String, val label: String? = null, val defaultValue: String? = null)
 
 private val layoutJson = Json { ignoreUnknownKeys = true }
 
@@ -31,7 +31,7 @@ internal fun WorkflowDocument.appFlowLayout(): AppFlowLayout? {
 }
 
 // Return a new workflow file without touching the graph, editor state, or session overrides.
-internal fun WorkflowDocument.withAppFlow(layout: AppFlowLayout): JsonObject {
+internal fun WorkflowDocument.withAppFlow(layout: AppFlowLayout, replace: Boolean = false): JsonObject {
     fun JsonObject.optionalObject(key: String): JsonObject {
         val value = this[key]
         if (value == null || value == JsonNull) return JsonObject(emptyMap())
@@ -42,8 +42,10 @@ internal fun WorkflowDocument.withAppFlow(layout: AppFlowLayout): JsonObject {
     if ("appFlow" in namespace) {
         // Never downgrade a newer layout or discard extension fields on re-export.
         requireNotNull(appFlowLayout()) { "Unsupported app flow layout" }
-        return json
+        if (!replace) return json
     }
-    val extended = JsonObject(namespace + ("appFlow" to layoutJson.encodeToJsonElement(layout)))
+    val existing = namespace.optionalObject("appFlow") - "hidden"
+    val updated = JsonObject(existing + (layoutJson.encodeToJsonElement(layout) as JsonObject))
+    val extended = JsonObject(namespace + ("appFlow" to updated))
     return JsonObject(json + ("extra" to JsonObject(extra + ("comfyroid" to extended))))
 }

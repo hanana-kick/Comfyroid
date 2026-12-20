@@ -3,7 +3,9 @@ package com.comfyroid.ui.server
 import com.comfyroid.data.Server
 import com.comfyroid.data.comfy.ComfyApi
 import com.comfyroid.data.comfy.WorkflowDocument
+import com.comfyroid.data.comfy.appFlowLayout
 import com.comfyroid.data.comfy.toWorkflowGraph
+import com.comfyroid.data.comfy.withAppFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -36,6 +38,47 @@ class WorkflowFormTest {
     }
 
     private val server = Server("test", "Test", "http://test.invalid")
+
+    @Test
+    fun draftKeepsHiddenDefaultsAndReordersOnlyInApp() = runBlocking {
+        val source = document("""
+            {"nodes":[{"id":1,"type":"Song","inputs":[
+              {"name":"title","type":"STRING","label":"Song title","widget":{}},
+              {"name":"artist","type":"STRING","widget":{}},
+              {"name":"genre","type":"STRING","widget":{}}
+            ],"widgets_values":["A","B","C"]}]}
+        """)
+        val api = api("Song" to """{"title":["STRING"],"artist":["STRING"],"genre":["STRING"]}""")
+        val run = WorkflowRun(server, api, this, source)
+        run.prepareForm()
+        val draft = FlowDraft(run, "song.json", null, "audio")
+        val title = (draft.rows[1] as DraftRow.Input).field
+        assertEquals("Song title", title.input.label)
+        run.change(title.node, title.index, "Custom")
+        draft.update(1, title.copy(label = "Name"), 0)
+        draft.hide(1)
+        draft.move(2, -1)
+        draft.rows.add(DraftRow.Heading("Credits"))
+        draft.update(2, (draft.rows[2] as DraftRow.Input).field, 3)
+        val saved = document(source.withAppFlow(draft.layout()).toString())
+        assertEquals(source.json["nodes"], saved.json["nodes"])
+        val reopened = WorkflowRun(server, api, this, saved)
+        reopened.prepareForm()
+        assertEquals(listOf("Song", "Credits"), reopened.formSections().map { it.title })
+        assertEquals(listOf("genre", "artist"), reopened.formSections().flatMap { it.fields }.map { it.input.name })
+        assertEquals("Custom", reopened.value(reopened.formNodes.single(), 0))
+        val edit = FlowDraft(reopened, "song.json", null, "")
+        edit.restore(edit.hidden.single(), 0)
+        val result = document(saved.withAppFlow(edit.layout(), replace = true).toString())
+        val layout = requireNotNull(result.appFlowLayout())
+        assertTrue(layout.hidden.isEmpty())
+        assertEquals("Name", layout.sections.first().fields.last().label)
+        assertEquals("Custom", layout.sections.first().fields.last().defaultValue)
+        reopened.change(reopened.formNodes.single(), 0, "Session")
+        reopened.prepareForm()
+        assertEquals("Session", reopened.value(reopened.formNodes.single(), 0))
+        assertEquals("A", source.graph.nodes.single().inputs.first().value)
+    }
 
     @Test
     fun uploadedAudioIsSelectableEvenWhenItWasNotInTheServerList() = runBlocking {
