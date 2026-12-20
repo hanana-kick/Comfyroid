@@ -56,6 +56,8 @@ struct Workspace: View {
     @State private var queueRevision = 0
     @State private var servers = UserDefaults.standard.stringArray(forKey: "servers") ?? []
     @State private var server: String?
+    @State private var editingServer: String?
+    @State private var filter = MediaFilter.all
     @State private var connecting = false
     @State private var page: Library? = .app
     @State private var folder = ""
@@ -66,7 +68,7 @@ struct Workspace: View {
     private var chosen: [Item] { results.filter { selection.contains($0.id) } }
 
     private func actions(_ files: [Item], toolbar: Bool = false) -> some View {
-        LibraryActions(library: current, files: files, rows: rows, allowClear: toolbar && search.isEmpty) { action in
+        LibraryActions(library: current, files: files, rows: rows, allowClear: toolbar && search.isEmpty && filter == .all) { action in
             targets = action == .clear ? rows : files
             operation = action
         }
@@ -80,9 +82,10 @@ struct Workspace: View {
     private var client: ComfyClient? { server.flatMap { try? ComfyClient($0, clientID: clientID) } }
     private var current: Library { page ?? .app }
     private var results: [Item] {
-        let visible = current == .archive ? Item.archiveContents(rows, folder: folder, searching: !search.isEmpty) : rows
+        let items = current == .archive ? Item.archiveContents(rows, folder: folder, searching: !search.isEmpty || filter != .all) : rows
+        let visible = filter == .all ? items : items.filter { MediaFilter.kind($0) == filter }
         return search.isEmpty ? visible : visible.filter {
-            $0.name.localizedCaseInsensitiveContains(search) || $0.subtitle.localizedCaseInsensitiveContains(search)
+            $0.path.localizedCaseInsensitiveContains(search) || $0.name.localizedCaseInsensitiveContains(search) || $0.subtitle.localizedCaseInsensitiveContains(search)
         }
     }
 
@@ -103,16 +106,21 @@ struct Workspace: View {
                 HStack(spacing: 0) {
                     Menu {
                         ForEach(servers, id: \.self) { url in
-                            Button(url) { changeServer(url) }
+                            let name = ServerProfile(url).name
+                            Button(name.isEmpty ? url : name + " · " + url) { changeServer(url) }
                             .contextMenu { Button("목록에서 제거") { forget(url) } }
                         }
                         Divider()
                         Button("서버 추가…", systemImage: "plus") { connecting = true }
                         if let server {
+                            Button("현재 서버 편집…", systemImage: "pencil") { editingServer = server; connecting = true }
                             Button("현재 서버 제거", systemImage: "minus.circle") { forget(server) }
                         }
                     } label: {
-                        Label(client?.base.host ?? "서버 연결", systemImage: "server.rack").lineLimit(1)
+                        let profile = ServerProfile(server)
+                        Label {
+                            Text(profile.name.isEmpty ? client?.base.host ?? "서버 연결" : profile.name).lineLimit(1)
+                        } icon: { profile.icon(20) }
                     }
                     .help(server ?? "서버 연결").padding(10)
                     if server != nil {
@@ -135,6 +143,15 @@ struct Workspace: View {
                             folder = (folder as NSString).deletingLastPathComponent
                             search = ""
                         }.keyboardShortcut("[")
+                    }
+                    if client != nil && !current.isFlow && current != .queue {
+                        Menu {
+                            Picker("종류", selection: $filter) {
+                                ForEach(MediaFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            }
+                        } label: {
+                            Label(filter.rawValue, systemImage: filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                        }.help("애셋 종류 · " + filter.rawValue)
                     }
                     if client != nil && current != .queue {
                         Menu("관리", systemImage: "ellipsis.circle") { actions(chosen, toolbar: true) }
@@ -181,15 +198,22 @@ struct Workspace: View {
                 }
             }
         }
-        .sheet(isPresented: $connecting) {
-            ConnectSheet { url in
-                servers = Array(([url] + servers.filter { $0 != url }).prefix(12))
+        .sheet(isPresented: $connecting, onDismiss: { editingServer = nil }) {
+            ConnectSheet(initial: editingServer) { url, profile in
+                if let original = editingServer, original != url {
+                    servers.removeAll { $0 == original }
+                    ServerProfile.remove(original)
+                }
+                if editingServer != nil || !servers.contains(url) || !profile.name.isEmpty || profile.avatar != nil {
+                    profile.save(url)
+                }
                 changeServer(url)
                 connecting = false
             }
         }
         .onChange(of: search) { selection.formIntersection(Set(results.map(\.id))) }
-        .onChange(of: page) { folder = ""; search = ""; selection.removeAll() }
+        .onChange(of: filter) { selection.removeAll() }
+        .onChange(of: page) { filter = .all; folder = ""; search = ""; selection.removeAll() }
         .onChange(of: selected) {
             if let row = results.first(where: { $0.id == selected }), row.kind == .folder {
                 folder = row.path
@@ -271,6 +295,7 @@ struct Workspace: View {
     }
 
     private func forget(_ url: String) {
+        ServerProfile.remove(url)
         servers.removeAll { $0 == url }
         changeServer(servers.first)
     }
@@ -346,11 +371,18 @@ struct ConnectSheet: View {
     @State private var failure: String?
     @State private var busy = false
     @State private var attempt = 0
-    let onConnect: (String) -> Void
+    @State private var profile = ServerProfile(nil)
+    let initial: String?
+    let onConnect: (String, ServerProfile) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("ComfyUI 서버 추가", systemImage: "server.rack").font(.headline)
+            Label(initial == nil ? "ComfyUI 서버 추가" : "서버 편집", systemImage: "server.rack").font(.headline)
+            HStack {
+                Button { profile.chooseAvatar() } label: { profile.icon(32) }.help("서버 사진 선택")
+                if profile.avatar != nil { Button("사진 제거") { profile.avatar = nil } }
+                TextField("서버 이름", text: $profile.name).textFieldStyle(.roundedBorder)
+            }.disabled(busy)
             TextField("서버 주소", text: $address).textFieldStyle(.roundedBorder).disabled(busy)
             if let failure { Text(failure).foregroundStyle(.red) }
             HStack {
@@ -361,6 +393,9 @@ struct ConnectSheet: View {
             }
         }
         .padding(22).frame(width: 420)
+        .onAppear {
+            if let initial { address = initial; profile = ServerProfile(initial) }
+        }
         .task(id: attempt) {
             guard attempt > 0 else { return }
             busy = true; failure = nil
@@ -369,7 +404,7 @@ struct ConnectSheet: View {
                 let client = try ComfyClient(address)
                 _ = try await client.list(.queue)
                 try Task.checkCancellation()
-                onConnect(client.base.absoluteString)
+                onConnect(client.base.absoluteString, profile)
             } catch {
                 if !Task.isCancelled { failure = error.localizedDescription }
             }
