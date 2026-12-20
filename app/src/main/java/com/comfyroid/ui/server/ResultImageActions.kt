@@ -20,8 +20,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
 import com.comfyroid.data.comfy.isImageFile
 import com.comfyroid.data.comfy.kind
 import com.comfyroid.data.comfy.imageUrl
@@ -32,7 +36,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
@@ -75,8 +78,7 @@ private enum class EditAction { Edit, Delete }
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PreviewActions(
-    previous: (() -> Unit)?,
-    next: (() -> Unit)?,
+    visible: Boolean,
     viewModel: ServerViewModel,
     entry: HistoryEntry,
     image: ComfyImage,
@@ -85,7 +87,6 @@ internal fun PreviewActions(
     onEdited: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val mesh = image.kind == AssetKind.Mesh
     var action by remember(image) { mutableStateOf<EditAction?>(null) }
     var note by remember(entry.promptId, image) { mutableStateOf(viewModel.imageNote(image)) }
     val app = LocalContext.current.applicationContext
@@ -106,49 +107,50 @@ internal fun PreviewActions(
         ActivityResultContracts.CreateDocument(image.downloadMimeType()),
     ) { uri -> if (uri != null) download(uri) }
 
-    Row(
-        modifier = modifier.navigationBarsPadding().padding(horizontal = 4.dp, vertical = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 2 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(170)) { it / 2 },
     ) {
-        if (mesh) FilledTonalIconButton(onClick = { previous?.invoke() }, enabled = previous != null) {
-            Icon(Icons.Default.KeyboardArrowLeft, stringResource(R.string.preview_previous))
-        }
-        HorizontalFloatingToolbar(expanded = true) {
-            IconButton(onClick = { onShowInfo(true) }) {
-                Icon(Icons.Filled.Info, stringResource(R.string.info))
-            }
-            IconButton(
-                enabled = !downloading && image.type in listOf("output", "input"),
-                onClick = { action = EditAction.Delete },
-            ) {
-                Icon(Icons.Filled.Delete, stringResource(R.string.image_delete))
-            }
-        }
-
-        val downloadLabel = stringResource(R.string.image_download)
-        FloatingActionButton(
-            onClick = {
-                if (!downloading) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) download(null)
-                    else createFile.launch(image.downloadName())
-                }
-            },
-            modifier = Modifier.semantics {
-                contentDescription = downloadLabel
-                if (downloading) disabled()
-            },
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        Row(
+            modifier = Modifier.navigationBarsPadding().padding(horizontal = 4.dp, vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (downloading) {
-                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-            } else {
-                Icon(painterResource(R.drawable.ic_download), contentDescription = null)
+            HorizontalFloatingToolbar(expanded = true) {
+                IconButton(onClick = { onShowInfo(true) }) {
+                    Icon(Icons.Filled.Info, stringResource(R.string.info))
+                }
+                IconButton(
+                    enabled = !downloading && image.type in listOf("output", "input"),
+                    onClick = { action = EditAction.Delete },
+                ) {
+                    Icon(Icons.Filled.Delete, stringResource(R.string.image_delete))
+                }
             }
-        }
-        if (mesh) FilledTonalIconButton(onClick = { next?.invoke() }, enabled = next != null) {
-            Icon(Icons.Default.KeyboardArrowRight, stringResource(R.string.preview_next))
+
+            val downloadLabel = stringResource(R.string.image_download)
+            FloatingActionButton(
+                onClick = {
+                    if (!downloading) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) download(null)
+                        else createFile.launch(image.downloadName())
+                    }
+                },
+                modifier = Modifier.semantics {
+                    contentDescription = downloadLabel
+                    if (downloading) disabled()
+                },
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
+                if (downloading) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(painterResource(R.drawable.ic_download), contentDescription = null)
+                }
+            }
         }
     }
 

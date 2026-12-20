@@ -25,6 +25,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -33,12 +37,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.flow.conflate
 
 @Composable
-internal fun AssetContent(file: ComfyImage, url: String, stamp: Long?, active: Boolean, zoom: ImageZoom) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+internal fun AssetContent(file: ComfyImage, url: String, stamp: Long?, active: Boolean, zoom: ImageZoom,
+    controls: Boolean, toggle: () -> Unit, info: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize().pointerInput(file) { detectTapGestures { toggle() } }, contentAlignment = Alignment.Center) {
         when (file.kind) {
-            AssetKind.Video, AssetKind.Audio -> Player(file, url, stamp, active, zoom)
+            AssetKind.Video, AssetKind.Audio -> Player(file, url, stamp, active, zoom, controls, toggle, info)
             else -> PreviewContent(file, url, stamp, full = true) { result ->
-                result.mesh?.let { MeshView(it) }
+                result.mesh?.let { MeshView(it, controls, toggle) }
                 result.text?.let { text ->
                     val blocks = remember(text) { text.chunked(8192) }
                     SelectionContainer {
@@ -60,7 +66,7 @@ internal fun AssetContent(file: ComfyImage, url: String, stamp: Long?, active: B
 }
 
 @Composable
-private fun MeshView(mesh: Mesh) {
+private fun MeshView(mesh: Mesh, controls: Boolean, toggle: () -> Unit) {
     var translation by remember { mutableStateOf(Offset.Zero) }
     var angles by remember { mutableStateOf(Offset(0.48f, -0.25f)) }
     var scale by remember { mutableFloatStateOf(1f) }
@@ -78,9 +84,13 @@ private fun MeshView(mesh: Mesh) {
     }
     Box(Modifier.fillMaxSize().clipToBounds().pointerInput(mesh) {
         awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var tap = true
             do {
                 val event = awaitPointerEvent()
+                val first = event.changes.first()
+                if (event.changes.size > 1 || (first.position - down.position).getDistance() > viewConfiguration.touchSlop ||
+                    first.uptimeMillis - down.uptimeMillis > viewConfiguration.longPressTimeoutMillis) tap = false
                 val pan = event.calculatePan()
                 if (event.changes.count { it.pressed } > 1) {
                     scale = (scale * event.calculateZoom()).coerceIn(0.4f, 5f)
@@ -88,21 +98,26 @@ private fun MeshView(mesh: Mesh) {
                         (translation.x + pan.x).coerceIn(-size.width * 0.5f, size.width * 0.5f),
                         (translation.y + pan.y).coerceIn(-size.height * 0.5f, size.height * 0.5f),
                     )
-                } else angles += pan * (5f / size.width)
+                } else if (!tap) angles += pan * (5f / size.width)
                 event.changes.forEach { it.consume() }
             } while (event.changes.any { it.pressed })
+            if (tap) toggle()
         }
     }, contentAlignment = Alignment.Center) {
         if (failed) Text(stringResource(R.string.asset_failed)) else frame?.let {
             Image(it, null, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale; translationX = translation.x; translationY = translation.y })
         } ?: CircularProgressIndicator()
-        Text(stringResource(R.string.asset_mesh_hint), Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 112.dp),
-            style = MaterialTheme.typography.bodySmall)
+        AnimatedVisibility(controls, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 112.dp),
+            enter = fadeIn(), exit = fadeOut()) {
+            Text(stringResource(R.string.asset_mesh_hint), style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
 @Composable
-private fun Player(file: ComfyImage, url: String, stamp: Long?, active: Boolean, zoom: ImageZoom) {
+private fun Player(file: ComfyImage, url: String, stamp: Long?, active: Boolean, zoom: ImageZoom,
+    controls: Boolean, toggle: () -> Unit, info: () -> Unit,
+) {
     val video = file.kind == AssetKind.Video
     val player = remember(url) { MediaPlayer() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -114,18 +129,10 @@ private fun Player(file: ComfyImage, url: String, stamp: Long?, active: Boolean,
     var seeking by remember { mutableStateOf(false) }
     var aspect by remember { mutableFloatStateOf(16f / 9f) }
     var started by remember { mutableStateOf(false) }
-    var controls by remember { mutableStateOf(true) }
     LaunchedEffect(active) {
         if (!active && playing) {
             player.pause()
             playing = false
-        }
-    }
-    LaunchedEffect(playing, seeking, controls) {
-        if (!playing) controls = true
-        else if (video && !seeking && controls) {
-            delay(2600)
-            controls = false
         }
     }
     DisposableEffect(player, lifecycle) {
@@ -184,7 +191,7 @@ private fun Player(file: ComfyImage, url: String, stamp: Long?, active: Boolean,
     }
     Box(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
         if (video) {
-            Box(Modifier.fillMaxSize().imageGestures(zoom, onTap = { controls = !controls }) { controls = true }
+            Box(Modifier.fillMaxSize().imageGestures(zoom, toggle, info)
                 .graphicsLayer {
                     scaleX = zoom.scale
                     scaleY = zoom.scale
@@ -209,7 +216,7 @@ private fun Player(file: ComfyImage, url: String, stamp: Long?, active: Boolean,
                     preview.bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                 }
             }
-            if (controls) button()
+            AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut()) { button() }
         } else {
             Box(Modifier.fillMaxSize().safeDrawingPadding().padding(start = 24.dp, end = 24.dp, top = 80.dp, bottom = 260.dp),
                 contentAlignment = Alignment.Center) {
@@ -221,21 +228,23 @@ private fun Player(file: ComfyImage, url: String, stamp: Long?, active: Boolean,
                 }
             }
         }
-        if (controls) Column(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 26.dp, end = 26.dp, bottom = 104.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Slider(value = position.toFloat().coerceIn(0f, duration.toFloat()), enabled = ready && active,
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White,
-                    inactiveTrackColor = Color.DarkGray),
-                onValueChange = { seeking = true; position = it.toInt() },
-                onValueChangeFinished = { player.seekTo(position); seeking = false; started = true },
-                valueRange = 0f..duration.coerceAtLeast(1).toFloat())
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(timeLabel(position))
-                Text(timeLabel(duration))
+        AnimatedVisibility(controls, Modifier.align(Alignment.BottomCenter), enter = fadeIn(), exit = fadeOut()) {
+            Column(
+                Modifier.navigationBarsPadding().padding(start = 26.dp, end = 26.dp, bottom = 104.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Slider(value = position.toFloat().coerceIn(0f, duration.toFloat()), enabled = ready && active,
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White,
+                        inactiveTrackColor = Color.DarkGray),
+                    onValueChange = { seeking = true; position = it.toInt() },
+                    onValueChangeFinished = { player.seekTo(position); seeking = false; started = true },
+                    valueRange = 0f..duration.coerceAtLeast(1).toFloat())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(timeLabel(position))
+                    Text(timeLabel(duration))
+                }
+                if (!video) button()
             }
-            if (!video) button()
         }
     }
 }

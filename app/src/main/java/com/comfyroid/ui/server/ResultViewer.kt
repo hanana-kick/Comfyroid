@@ -2,6 +2,17 @@ package com.comfyroid.ui.server
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -86,7 +97,7 @@ internal class ResultThumbnail {
     var painter: Painter? = null
 }
 
-// Freeze the filtered grid order while live history continues updating behind the viewer.
+// Freeze the filtered grid order while the library continues updating behind the viewer.
 internal fun previewPages(entries: List<HistoryEntry>) = entries.flatMap { entry ->
     entry.images.map { entry.copy(images = listOf(it)) }
 }
@@ -107,6 +118,9 @@ internal fun ResultViewer(
     val entry = pages[index]
     val image = entry.images.single()
     var showInfo by remember { mutableStateOf(false) }
+    var visible by remember(selection) { mutableStateOf(false) }
+    val toggle = { visible = !visible }
+    val info = { visible = true; showInfo = true }
     var closing by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
     val transforms = remember(selection) { mutableMapOf<ComfyImage, ImageZoom>() }
@@ -154,13 +168,14 @@ internal fun ResultViewer(
             if (item.kind != AssetKind.Image) {
                 CompositionLocalProvider(LocalContentColor provides Color.White) {
                     AssetContent(item, imageUrl(server, item), job.createdAt,
-                        active = page == pager.settledPage && !closing, zoom = pageZoom)
+                        active = page == pager.settledPage && !closing, zoom = pageZoom,
+                        controls = visible && !closing, toggle = toggle, info = info)
                 }
                 return@HorizontalPager
             }
             var failed by remember(item) { mutableStateOf(false) }
             if (failed) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { toggle() } }, contentAlignment = Alignment.Center) {
                     Text(stringResource(R.string.image_unavailable), color = Color.White)
                 }
             } else {
@@ -171,7 +186,7 @@ internal fun ResultViewer(
                     onError = { failed = true },
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
-                        .imageGestures(pageZoom) { showInfo = true }
+                        .imageGestures(pageZoom, toggle, info)
                         .graphicsLayer {
                             scaleX = pageZoom.scale
                             scaleY = pageZoom.scale
@@ -184,41 +199,68 @@ internal fun ResultViewer(
         }
         if (hero) ThumbnailTransition(source) { progress.value }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(12.dp)
-                .graphicsLayer { alpha = ((progress.value - 0.65f) / 0.35f).coerceIn(0f, 1f) },
-            verticalAlignment = Alignment.CenterVertically,
+        val controls = visible && !closing
+        AnimatedVisibility(
+            visible = controls,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 2 },
+            exit = fadeOut(tween(150)) + slideOutVertically(tween(170)) { -it / 2 },
         ) {
-            Surface(color = Color.Black.copy(alpha = 0.56f), shape = CircleShape) {
-                IconButton(onClick = { closing = true }) {
-                    Icon(Icons.Filled.Close, stringResource(R.string.close), tint = Color.White)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)))
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(12.dp)
+                    .graphicsLayer { alpha = ((progress.value - 0.65f) / 0.35f).coerceIn(0f, 1f) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(color = Color.Black.copy(alpha = 0.56f), shape = CircleShape) {
+                    IconButton(onClick = { closing = true }) {
+                        Icon(Icons.Filled.Close, stringResource(R.string.close), tint = Color.White)
+                    }
+                }
+                androidx.compose.foundation.layout.Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(stringResource(R.string.preview_title), style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
+                    Text(
+                        image.filename,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                if (pages.size > 1) {
+                    Surface(color = Color.Black.copy(alpha = 0.56f), shape = CircleShape) {
+                        Text(
+                            text = "${index + 1} / ${pages.size}",
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                        )
+                    }
                 }
             }
-            androidx.compose.foundation.layout.Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(stringResource(R.string.preview_title), style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
-                Text(
-                image.filename,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-            )
-            }
-            if (pages.size > 1) {
-                Surface(color = Color.Black.copy(alpha = 0.56f), shape = CircleShape) {
-                    Text(
-                        text = "${index + 1} / ${pages.size}",
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
-                    )
+        }
+        AnimatedVisibility(
+            visible = controls && image.kind == AssetKind.Mesh && pages.size > 1,
+            modifier = Modifier.align(Alignment.Center),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
+        ) {
+            Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(horizontal = 16.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween) {
+                FilledTonalIconButton(enabled = index > 0, onClick = {
+                    scope.launch { pager.animateScrollToPage(index - 1) }
+                }) {
+                    Icon(Icons.Default.KeyboardArrowLeft, stringResource(R.string.preview_previous))
+                }
+                FilledTonalIconButton(enabled = index < pages.lastIndex, onClick = {
+                    scope.launch { pager.animateScrollToPage(index + 1) }
+                }) {
+                    Icon(Icons.Default.KeyboardArrowRight, stringResource(R.string.preview_next))
                 }
             }
         }
         PreviewActions(
-            previous = if (index == 0) null else ({ scope.launch { pager.animateScrollToPage(index - 1) }; Unit }),
-            next = if (index == pages.lastIndex) null else ({ scope.launch { pager.animateScrollToPage(index + 1) }; Unit }),
+            visible = controls,
             viewModel = viewModel,
             entry = entry,
             image = image,
