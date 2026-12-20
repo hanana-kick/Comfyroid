@@ -27,6 +27,11 @@ internal val ComfyImage.kind get() = when {
     else -> AssetKind.Other
 }
 
+internal val fileLoaderInputs = listOf(
+    "LoadImage" to "image", "LoadImageMask" to "image", "LoadAudio" to "audio",
+    "LoadVideo" to "file", "Load3D" to "model_file", "LoadText" to "file",
+)
+
 internal class AssetLibrary(
     private val client: OkHttpClient,
     private val schema: suspend (Server, String) -> JsonObject,
@@ -91,9 +96,7 @@ internal class AssetLibrary(
     private suspend fun inputs(server: Server): List<HistoryEntry> {
         val paths = sortedSetOf<String>()
         var available = false
-        val loaders = listOf("LoadImage" to "image", "LoadAudio" to "audio", "LoadVideo" to "file",
-            "Load3D" to "model_file", "LoadText" to "file")
-        for ((loader, key) in loaders) {
+        for ((loader, key) in fileLoaderInputs) {
             try {
                 val definition = schema(server, loader)
                 val spec = parseInputSpecs(definition)[key] ?: continue
@@ -108,6 +111,10 @@ internal class AssetLibrary(
             }
         }
         if (!available) throw IOException("No input loaders")
+        return inputFiles(server, paths)
+    }
+
+    suspend fun inputFiles(server: Server, paths: Collection<String>): List<HistoryEntry> {
         val results = mutableListOf<HistoryEntry>()
         for (batch in paths.chunked(4)) {
             results += withContext(Dispatchers.IO) {

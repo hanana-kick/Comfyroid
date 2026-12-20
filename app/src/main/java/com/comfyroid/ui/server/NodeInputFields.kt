@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.comfyroid.R
+import com.comfyroid.data.comfy.fileLoaderInputs
 import com.comfyroid.data.comfy.GraphNode
 
 @Composable
@@ -91,7 +92,9 @@ internal fun WorkflowInput(
             Switch(checked = value.toBoolean(), onCheckedChange = { change(it.toString()) }, enabled = enabled)
         }
         spec != null && (spec.choices.isNotEmpty() || spec.upload != null) -> {
-            ChoiceField(label, value, spec.choices, enabled, input.name == "language_override", change)
+            val fileInput = spec.upload != null || (node.classType to input.name) in fileLoaderInputs
+            ChoiceField(label, value, spec.choices, enabled, input.name == "language_override", change,
+                fileSession = session.takeIf { fileInput })
             if (spec.upload != null && form) {
                 WorkflowFilePicker(
                     server = session.server,
@@ -141,6 +144,7 @@ private fun ChoiceField(
     enabled: Boolean,
     language: Boolean,
     onChange: (String) -> Unit,
+    fileSession: WorkflowRun?,
 ) {
     var open by remember { mutableStateOf(false) }
     Surface(
@@ -160,10 +164,18 @@ private fun ChoiceField(
                     style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+            if (fileSession == null) Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+            else Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_gallery), stringResource(R.string.asset_select))
         }
     }
     if (open && enabled) {
+        if (fileSession != null) {
+            WorkflowAssetPicker(fileSession, label, choices, value, dismiss = { open = false }) {
+                onChange(it)
+                open = false
+            }
+            return
+        }
         ModalBottomSheet(onDismissRequest = { open = false }) {
             var query by remember { mutableStateOf("") }
             Text(label, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp))

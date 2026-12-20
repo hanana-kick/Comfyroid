@@ -95,4 +95,6 @@
     <string name="asset_mesh_hint">Drag to rotate · Two fingers to move or zoom</string>
     <string name="asset_truncated">Only the beginning of this file is shown.</string>
     <string name="asset_preview_audio">Waveform preview</string>
+    <string name="asset_select">Select asset</string>
+    <string name="asset_none">None</string>
 </resources>

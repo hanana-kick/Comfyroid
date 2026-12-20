@@ -153,6 +153,8 @@ class WorkflowRun internal constructor(
         scope.launch { prepareForm() }
     }
 
+    internal suspend fun inputFiles(paths: Set<String>) = api.assets.inputFiles(server, paths)
+
     internal fun useUpload(node: GraphNode, index: Int, path: String) {
         val name = node.inputs[index].name
         val fields = specs[node.classType] ?: return

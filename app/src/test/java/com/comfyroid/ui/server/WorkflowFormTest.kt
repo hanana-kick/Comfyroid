@@ -81,6 +81,13 @@ class WorkflowFormTest {
     }
 
     @Test
+    fun assetSelectionPreservesFolderAndOriginalLoaderOption() {
+        val paths = workflowAssetPaths(listOf("None", "", "take.wav", "mix\\take.wav", "live/take.wav"))
+        assertEquals(setOf("take.wav", "mix/take.wav", "live/take.wav"), paths.keys)
+        assertEquals("mix\\take.wav", paths["mix/take.wav"])
+    }
+
+    @Test
     fun uploadedAudioIsSelectableEvenWhenItWasNotInTheServerList() = runBlocking {
         val document = document("""
             {"nodes":[{"id":1,"type":"LoadAudio","inputs":[

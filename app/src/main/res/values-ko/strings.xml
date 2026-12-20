@@ -93,4 +93,6 @@
     <string name="asset_mesh_hint">한 손가락으로 회전 · 두 손가락으로 이동 및 확대</string>
     <string name="asset_truncated">파일의 앞부분만 표시됩니다.</string>
     <string name="asset_preview_audio">파형 미리보기</string>
+    <string name="asset_select">애셋 선택</string>
+    <string name="asset_none">선택 안 함</string>
 </resources>

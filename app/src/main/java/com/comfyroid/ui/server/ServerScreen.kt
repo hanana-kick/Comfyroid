@@ -937,9 +937,6 @@ private fun ResultsContent(
     onOpen: (ViewerSelection) -> Unit,
 ) {
     var imported by rememberSaveable { mutableStateOf(false) }
-    var grouping by rememberSaveable(imported) { mutableStateOf(ResultGrouping.Date) }
-    val unknown = stringResource(R.string.unknown)
-    val types = AssetKind.entries.associateWith { stringResource(it.title()) }
     var retry by remember { mutableStateOf(0) }
     var files by remember(imported) { mutableStateOf<List<HistoryEntry>?>(null) }
     var failure by remember(imported) { mutableStateOf<Int?>(null) }
@@ -955,6 +952,28 @@ private fun ResultsContent(
             failure = R.string.assets_failed
         }
     }
+    PrimaryTabRow(selectedTabIndex = if (imported) 1 else 0) {
+        Tab(!imported, { imported = false }, text = { Text(stringResource(R.string.assets_generated)) })
+        Tab(imported, { imported = true }, text = { Text(stringResource(R.string.assets_imported)) })
+    }
+    AssetBrowser(server, files, imported, failure, { retry++ }) { file, source, pages ->
+        onOpen(ViewerSelection(pages, file, source))
+    }
+}
+
+@Composable
+internal fun AssetBrowser(
+    server: Server,
+    files: List<HistoryEntry>?,
+    imported: Boolean,
+    failure: Int?,
+    retry: () -> Unit,
+    selectedPath: String? = null,
+    onOpen: (ComfyImage, ResultThumbnail, List<HistoryEntry>) -> Unit,
+) {
+    var grouping by rememberSaveable(imported) { mutableStateOf(ResultGrouping.Date) }
+    val unknown = stringResource(R.string.unknown)
+    val types = AssetKind.entries.associateWith { stringResource(it.title()) }
     var query by rememberSaveable(imported) { mutableStateOf("") }
     var kind by rememberSaveable(imported) { mutableStateOf<AssetKind?>(null) }
     val results = remember(files, grouping, query, kind, types) {
@@ -963,14 +982,12 @@ private fun ResultsContent(
     val groups = remember(results, grouping, unknown, types) {
         buildResultGroups(results, grouping, unknown, types)
     }
-    val pages = remember(groups) { previewPages(groups.flatMap { it.entries }) }
-    PrimaryTabRow(selectedTabIndex = if (imported) 1 else 0) {
-        Tab(!imported, { imported = false }, text = { Text(stringResource(R.string.assets_generated)) })
-        Tab(imported, { imported = true }, text = { Text(stringResource(R.string.assets_imported)) })
+    val pages = remember(groups, selectedPath) {
+        if (selectedPath == null) previewPages(groups.flatMap { it.entries }) else emptyList()
     }
     Column(Modifier.fillMaxSize()) {
         AssetFilters(query, { query = it }, kind, { kind = it }, grouping, { grouping = it })
-        failure?.let { ErrorCard(stringResource(it), { retry++ }, stringResource(R.string.results)) }
+        failure?.let { ErrorCard(stringResource(it), retry, stringResource(R.string.results)) }
         if (results.isEmpty()) {
             if (failure == null) {
                 if (files == null) LoadingState()
@@ -1004,12 +1021,17 @@ private fun ResultsContent(
                         )
                     }
                     items(group.entries, key = { it.promptId + ":" + group.key + ":" + it.images.first().toString() }) { entry ->
-                        ResultTile(
-                            entry = entry,
-                            server = server,
-                            onOpen = { source -> onOpen(ViewerSelection(pages, entry.images.first(), source)) },
-                            modifier = Modifier.animateItem(),
-                        )
+                        val file = entry.images.first()
+                        val tile: @Composable (Modifier) -> Unit = { modifier ->
+                            ResultTile(
+                                entry = entry,
+                                server = server,
+                                onOpen = { source -> onOpen(file, source, pages) },
+                                modifier = modifier,
+                            )
+                        }
+                        if (selectedPath == null) tile(Modifier.animateItem())
+                        else SelectableAssetTile(file, selectedPath, Modifier.animateItem(), tile)
                     }
                 }
             }
@@ -1089,7 +1111,7 @@ internal fun assetEntries(
     val seen = mutableSetOf<Triple<String, String, String>>()
     fun matches(file: ComfyImage): Boolean {
         if (terms.isEmpty()) return true
-        val value = "${file.filename} ${file.kind} ${types[file.kind].orEmpty()}".lowercase()
+        val value = "${file.subfolder}/${file.filename} ${file.kind} ${types[file.kind].orEmpty()}".lowercase()
         return terms.all { it in value }
     }
     return indexed.flatMap { job ->
