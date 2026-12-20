@@ -194,11 +194,11 @@ struct Workspace: View {
                 HStack(spacing: 10) {
                     if row.mediaType?.conforms(to: .image) == true, let url = row.preview {
                         AsyncImage(url: url) { image in image.resizable().scaledToFill() }
-                            placeholder: { SymbolTile(symbol: "photo", tint: .blue) }
+                            placeholder: { SymbolTile(symbol: "photo", tint: .blue, size: 38) }
                             .frame(width: 38, height: 38).clipShape(RoundedRectangle(cornerRadius: 7))
                     } else {
                         SymbolTile(symbol: row.kind == .flow ? current.symbol : row.symbol,
-                                   tint: row.kind == .folder ? .blue : (row.symbol == "music.note" ? .pink : current.accent), size: 36)
+                                   tint: row.kind == .folder ? .blue : (row.symbol == "music.note" ? .pink : current.accent), size: 38)
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.name).fontWeight(.medium).lineLimit(2).truncationMode(.middle)
@@ -207,7 +207,9 @@ struct Workspace: View {
                         }
                     }
                     if row.kind == .folder { Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary) }
-                }.padding(.vertical, 7)
+                }.frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
             }.listStyle(.inset(alternatesRowBackgrounds: false))
         }
     }
