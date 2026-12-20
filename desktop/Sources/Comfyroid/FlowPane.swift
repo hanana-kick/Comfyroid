@@ -202,7 +202,10 @@ struct InputRow: View {
                     .padding(8).frame(height: 128).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityLabel(label)
             } else {
-                LabeledContent { control } label: { caption.frame(maxWidth: 220, alignment: .leading) }
+                HStack(spacing: 14) {
+                    caption.frame(minWidth: 90, maxWidth: 210, alignment: .leading)
+                    control.frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
             if let error { Notice(message: error) }
         }

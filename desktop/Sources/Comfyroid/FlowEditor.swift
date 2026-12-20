@@ -85,7 +85,7 @@ struct FlowEditor: View {
                 Spacer()
             }.padding(14)
         }
-        .disabled(busy).interactiveDismissDisabled()
+        .disabled(busy || uploading).interactiveDismissDisabled()
         .frame(width: 782, height: 552)
     }
 

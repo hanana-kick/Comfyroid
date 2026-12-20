@@ -48,3 +48,19 @@ func musicWorkflows() throws {
     #expect(throws: FlowError.self) { try edited.request([layout.hidden[0].id:"0"]) }
     #expect(!String(decoding:saved,as:UTF8.self).contains("runtime"))
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["COMFYROID_READ_ONLY_SERVER"] != nil))
+func serverDryRun() async throws {
+    let address = try #require(ProcessInfo.processInfo.environment["COMFYROID_READ_ONLY_SERVER"])
+    let client = try ComfyClient(address)
+    let rows = try await client.list(.workflow)
+    let targets = rows.filter { $0.name.hasPrefix("01_") || $0.name.hasPrefix("02_") }
+    #expect(!targets.isEmpty)
+    for item in targets {
+        let workflow = try await client.workflow(item.path)
+        let request = try object(workflow.request([:]))
+        let prompt = try #require(request["prompt"] as? Object)
+        print(item.name.prefix(3), "fields", workflow.fields.count, "nodes", prompt.count, "missing", workflow.missing.count)
+        #expect(!prompt.isEmpty)
+    }
+}
